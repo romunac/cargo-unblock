@@ -60,6 +60,41 @@ Some answers have extra lines:
 
 The exit code is 0 when nothing is found, 1 on an error and 2 when there are findings.
 
+## Which Servitor hosts to update first
+
+If you watch your servers with [Servitor](https://github.com/romunac/Servitor), list which
+lockfile each host runs in `hosts.toml`. Servitor does not record that itself.
+
+```toml
+[[host]]
+id = "aaaaaaaa-0000-4000-8000-000000000001"  # the host's ID in Servitor
+lockfile = "api/Cargo.lock"                  # relative to hosts.toml
+rust = "1.95"                                # optional, like --rust
+```
+
+Set `SERVITOR_URL`, `SERVITOR_EMAIL` and `SERVITOR_PASSWORD` in the environment, then:
+
+```text
+$ cargo unblock hosts
+Update now
+  web-1 (healthy): EDIT heapless 0.8.0
+
+Update after the host has recovered
+  db-1 (offline): EDIT heapless 0.8.0
+
+Nothing to install yet
+  build-1 (healthy): BLOCKED libsqlite3-sys 0.30.1
+```
+
+- A host is put off while it is stale, offline or has an unresolved incident. A missing
+  temperature sensor does not count. In each group, hosts with the most vulnerabilities
+  come first.
+- Hosts that `hosts.toml` leaves out are listed as not checked. `--file PATH` reads another
+  file.
+- Use a Servitor user with the `read_only_manager` role. The command only reads, and signs
+  out when it is done. The address must be `https`, except on localhost.
+- It assumes each host runs what its lockfile says. Nothing checks that.
+
 ## Limits
 
 - **The compiler shown is a minimum.** Only the chain to the vulnerable crate is checked,

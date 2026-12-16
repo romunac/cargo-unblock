@@ -106,3 +106,28 @@ CREATE TABLE pick (
   candidate_id INTEGER NOT NULL REFERENCES candidate (id),
   PRIMARY KEY (package_id, crate, req)
 ) STRICT, WITHOUT ROWID;
+
+-- Servitor's hosts, in a database of their own for "cargo unblock hosts".
+CREATE TABLE host (
+  id     TEXT PRIMARY KEY,
+  name   TEXT NOT NULL,
+  health TEXT NOT NULL,
+  mapped INTEGER NOT NULL CHECK (mapped IN (0, 1))  -- 1 when hosts.toml names its lockfile
+) STRICT;
+
+-- No foreign key: Servitor is read in several requests, so an incident can
+-- belong to a host that was added after the hosts were read.
+CREATE TABLE host_incident (
+  host_id  TEXT NOT NULL,
+  critical INTEGER NOT NULL CHECK (critical IN (0, 1))
+) STRICT;
+
+CREATE TABLE host_finding (
+  host_id     TEXT NOT NULL REFERENCES host (id),
+  advisory_id TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  crate       TEXT NOT NULL,
+  version     TEXT NOT NULL,
+  verdict     TEXT NOT NULL,
+  PRIMARY KEY (host_id, advisory_id, crate, version, verdict)
+) STRICT, WITHOUT ROWID;
