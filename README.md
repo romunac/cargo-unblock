@@ -37,7 +37,7 @@ changes your project.
 | --- | --- |
 | `UPDATE` | The printed `cargo update` command should be enough |
 | `EDIT` | It fits your compiler, but a direct dependency needs a new version in `Cargo.toml` |
-| `BLOCKED` | Every fixed path needs a newer compiler. The lowest one is shown |
+| `BLOCKED` | Every newer release that carries the fix needs a newer compiler. The lowest one is shown |
 | `NO FIX` | No release avoids the vulnerable version yet |
 
 The exit code is 0 when nothing is found, 1 on an error and 2 when there are findings.
@@ -46,6 +46,8 @@ The exit code is 0 when nothing is found, 1 on an error and 2 when there are fin
 
 - **The compiler shown is a minimum.** Only the chain to the vulnerable crate is checked,
   so another new dependency could need a newer one. Confirm with `cargo check`.
+- **It never suggests going backwards.** An older release of a dependency sometimes avoids
+  the vulnerable crate on your current compiler. `BLOCKED` does not rule that out.
 - **It relies on declared versions.** A release that declares no `rust-version` is marked
   `check`, because it may not build on your compiler.
 - **Optional and platform-only dependencies count as used.** `Cargo.lock` lists them

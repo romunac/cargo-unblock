@@ -316,7 +316,7 @@ func TestASecondCleanVersionOfTheCrateDoesNotHideTheFix(t *testing.T) {
 
 func TestDowngradesAreNotSuggested(t *testing.T) {
 	// mid 1.0.0 predates the dependency on low and top still accepts it, but
-	// cargo update never moves a crate backwards.
+	// losing a crate's own fixes is not an answer to give without saying so.
 	f := world{
 		lock:       []string{"local app 0.1.0: top", "top 1.0.0: mid", "mid 1.1.0: low", "low 1.0.0"},
 		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
