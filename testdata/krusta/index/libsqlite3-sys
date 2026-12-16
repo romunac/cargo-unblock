@@ -1,0 +1,12 @@
+{"name":"libsqlite3-sys","vers":"0.33.0","deps":[],"yanked":false,"rust_version":null}
+{"name":"libsqlite3-sys","vers":"0.34.0","deps":[],"yanked":false,"rust_version":null}
+{"name":"libsqlite3-sys","vers":"0.35.0","deps":[],"yanked":false,"rust_version":null}
+{"name":"libsqlite3-sys","vers":"0.36.0","deps":[],"yanked":false,"rust_version":null}
+{"name":"libsqlite3-sys","vers":"0.37.0","deps":[],"yanked":false,"rust_version":null}
+{"name":"libsqlite3-sys","vers":"0.38.0","deps":[],"yanked":false,"rust_version":null}
+{"name":"libsqlite3-sys","vers":"0.38.1","deps":[],"yanked":false,"rust_version":null}
+{"name":"libsqlite3-sys","vers":"0.38.2","deps":[],"yanked":false,"rust_version":null}
+{"name":"libsqlite3-sys","vers":"0.39.0","deps":[],"yanked":false,"rust_version":"1.88.0"}
+{"name":"libsqlite3-sys","vers":"0.39.1","deps":[],"yanked":false,"rust_version":"1.88.0"}
+{"name":"libsqlite3-sys","vers":"0.40.0","deps":[],"yanked":false,"rust_version":"1.88.0"}
+{"name":"libsqlite3-sys","vers":"0.41.0","deps":[],"yanked":false,"rust_version":"1.88.0"}

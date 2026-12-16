@@ -1,0 +1,294 @@
+package store
+
+import (
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/romunac/cargo-unblock/internal/cargover"
+)
+
+// Verdict says what it takes to install a fix.
+type Verdict string
+
+const (
+	Update  Verdict = "UPDATE"  // cargo update is enough
+	Edit    Verdict = "EDIT"    // a direct dependency needs a new version in Cargo.toml
+	Blocked Verdict = "BLOCKED" // every fixed route needs a newer compiler
+	NoFix   Verdict = "NO FIX"  // no route avoids the vulnerable version
+)
+
+// Crate is a crate at one version.
+type Crate struct {
+	Name, Version string
+}
+
+// Change is a crate that has to move to another version.
+type Change struct {
+	Crate, From, To string
+}
+
+// AdvisoryHit is an advisory that affects a locked package.
+type AdvisoryHit struct {
+	ID, Summary, Kind string
+	FixedIn           string // empty when the crate has no fixed version
+}
+
+// Finding is the answer for one vulnerable package and one direct dependency.
+type Finding struct {
+	Advisories []AdvisoryHit // all solved by the same answer
+	Vulnerable Crate
+	Chain      []Crate  // from the direct dependency down to the vulnerable crate
+	RequiredBy []string // workspace, path or git packages that ask for the direct dependency
+	Verdict    Verdict
+	Changes    []Change
+	NeedsEdit  bool    // Cargo.toml has to change, also when Blocked
+	NeedsRust  string  // Blocked: the lowest compiler known to be needed
+	BlockedBy  Crate   // Blocked: the release that needs it
+	StuckAt    Crate   // NoFix: where the fix stops travelling up the chain
+	Undeclared []Crate // releases to move to that declare no Rust version
+}
+
+// hit is a locked package with the advisories that share a fixed version.
+type hit struct {
+	packageID  int64
+	vulnerable Crate
+	advisories []AdvisoryHit
+}
+
+func (h hit) fixedIn() string { return h.advisories[0].FixedIn }
+
+// Explain answers, for every affected package, how its fix can be installed on
+// the given compiler. ChainCrates must have been loaded with AddReleases.
+func (s *Store) Explain(rust string) ([]Finding, error) {
+	rustNumber, err := cargover.RustNumber(rust)
+	if err != nil {
+		return nil, err
+	}
+	var findings []Finding
+	err = s.inTransaction(func(tx *sql.Tx) error {
+		if err := requireReleases(tx); err != nil {
+			return err
+		}
+		hits, err := readHits(tx)
+		if err != nil {
+			return fmt.Errorf("find affected packages: %w", err)
+		}
+		for start := 0; start < len(hits); {
+			end := start + 1
+			for end < len(hits) && hits[end].packageID == hits[start].packageID {
+				end++
+			}
+			found, err := explainPackage(tx, hits[start:end], rustNumber)
+			if err != nil {
+				return fmt.Errorf("explain %s: %w", hits[start].vulnerable.Name, err)
+			}
+			findings = append(findings, found...)
+			start = end
+		}
+		return nil
+	})
+	return findings, err
+}
+
+// requireReleases fails when a chain crate has no release data, which would
+// otherwise look the same as a crate that has no fix.
+func requireReleases(tx *sql.Tx) error {
+	crates, err := collect(tx, query("chain_crates"), func(rows *sql.Rows) (name string, err error) {
+		return name, rows.Scan(&name)
+	})
+	if err != nil {
+		return err
+	}
+	for _, crate := range crates {
+		var known bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM release WHERE crate = ?)`, crate).Scan(&known); err != nil {
+			return err
+		}
+		if !known {
+			return fmt.Errorf("no release data for crate %s", crate)
+		}
+	}
+	return nil
+}
+
+func readHits(tx *sql.Tx) ([]hit, error) {
+	single, err := collect(tx, query("hits"), func(rows *sql.Rows) (h hit, err error) {
+		var a AdvisoryHit
+		err = rows.Scan(&a.ID, &a.Summary, &a.Kind, &h.packageID, &h.vulnerable.Name, &h.vulnerable.Version, &a.FixedIn)
+		h.advisories = []AdvisoryHit{a}
+		return h, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var hits []hit
+	for _, h := range single {
+		if last := len(hits) - 1; last >= 0 && hits[last].packageID == h.packageID && hits[last].fixedIn() == h.fixedIn() {
+			hits[last].advisories = append(hits[last].advisories, h.advisories...)
+		} else {
+			hits = append(hits, h)
+		}
+	}
+	return hits, nil
+}
+
+// explainPackage answers for all advisories on one package. hits are ordered by
+// fixed version, highest first. Each fix has to solve the lower ones too, so a
+// lower one gets its own finding only when it is easier to install.
+func explainPackage(tx *sql.Tx, hits []hit, rust int) ([]Finding, error) {
+	var findings []Finding
+	for i, h := range hits {
+		targets := h.advisories
+		if h.fixedIn() != "" {
+			for _, lower := range hits[i+1:] {
+				if lower.fixedIn() != "" {
+					targets = append(slices.Clone(targets), lower.advisories...)
+				}
+			}
+		}
+		found, err := explainHit(tx, h, targets, rust)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range found {
+			easierThanBefore := true
+			for j := range findings {
+				if earlier := &findings[j]; h.fixedIn() != "" && earlier.Chain[0] == f.Chain[0] && earlier.Verdict == f.Verdict {
+					earlier.Advisories = append(earlier.Advisories, f.Advisories...)
+					easierThanBefore = false
+				}
+			}
+			if easierThanBefore {
+				findings = append(findings, f)
+			}
+		}
+	}
+	for _, f := range findings {
+		slices.SortFunc(f.Advisories, func(a, b AdvisoryHit) int { return strings.Compare(a.ID, b.ID) })
+	}
+	return findings, nil
+}
+
+func explainHit(tx *sql.Tx, h hit, targets []AdvisoryHit, rust int) ([]Finding, error) {
+	if err := fillCandidates(tx, h.packageID, targets, rust); err != nil {
+		return nil, err
+	}
+	type row struct {
+		directID   int64
+		requiredBy string
+		candidate  sql.NullInt64
+		needsRust  sql.NullInt64
+		verdict    Verdict
+		needsEdit  bool
+	}
+	rows, err := collect(tx, query("verdicts"), func(rows *sql.Rows) (r row, err error) {
+		return r, rows.Scan(&r.directID, &r.requiredBy, &r.candidate, &r.needsRust, &r.verdict, &r.needsEdit)
+	}, sql.Named("rust", rust))
+	if err != nil {
+		return nil, fmt.Errorf("pick verdicts: %w", err)
+	}
+
+	var findings []Finding
+	for _, r := range rows {
+		f := Finding{
+			Advisories: slices.Clone(h.advisories),
+			Vulnerable: h.vulnerable,
+			RequiredBy: strings.Split(r.requiredBy, ","),
+			Verdict:    r.verdict, NeedsEdit: r.needsEdit,
+		}
+		f.Chain, err = collect(tx, query("shortest_chain"), scanCrate, sql.Named("direct", r.directID))
+		if err != nil {
+			return nil, fmt.Errorf("trace the chain: %w", err)
+		}
+		if f.Verdict == NoFix {
+			if err := tx.QueryRow(query("stuck_at"), sql.Named("direct", r.directID)).Scan(&f.StuckAt.Name, &f.StuckAt.Version); err != nil {
+				return nil, fmt.Errorf("find where the fix stops: %w", err)
+			}
+		} else if err := addSteps(tx, &f, r.candidate.Int64, int(r.needsRust.Int64)); err != nil {
+			return nil, err
+		}
+		findings = append(findings, f)
+	}
+	return findings, nil
+}
+
+// fillCandidates works up the chain from the vulnerable package, so that when a
+// package is processed, everything below it already has its candidates.
+func fillCandidates(tx *sql.Tx, packageID int64, targets []AdvisoryHit, rust int) error {
+	for _, table := range []string{"pick", "candidate", "chain", "target"} {
+		if _, err := tx.Exec("DELETE FROM " + table); err != nil {
+			return err
+		}
+	}
+	for _, a := range targets {
+		if _, err := tx.Exec(`INSERT INTO target (advisory_id) VALUES (?)`, a.ID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(query("fill_chain"), sql.Named("package", packageID)); err != nil {
+		return fmt.Errorf("fill the chain: %w", err)
+	}
+	type node struct {
+		id    int64
+		crate string
+	}
+	nodes, err := collect(tx, `SELECT p.id, p.name FROM chain c JOIN package p ON p.id = c.package_id ORDER BY c.longest, p.id`,
+		func(rows *sql.Rows) (n node, err error) { return n, rows.Scan(&n.id, &n.crate) })
+	if err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		args := []any{sql.Named("package", n.id), sql.Named("crate", n.crate)}
+		if _, err := tx.Exec(query("pick"), append(args, sql.Named("rust", rust))...); err != nil {
+			return fmt.Errorf("match requirements of %s: %w", n.crate, err)
+		}
+		// A crate locked at two versions is processed twice. The later pass knows
+		// more of the chain, so its candidates replace the earlier ones.
+		if _, err := tx.Exec(`UPDATE candidate SET current = 0 WHERE crate = ?`, n.crate); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(query("candidates"), args...); err != nil {
+			return fmt.Errorf("find fixed releases of %s: %w", n.crate, err)
+		}
+		if _, err := tx.Exec(`UPDATE chain SET done = 1 WHERE package_id = ?`, n.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addSteps fills in what moves, what needs the newer compiler and which of the
+// releases declare none.
+func addSteps(tx *sql.Tx, f *Finding, candidate int64, needsRust int) error {
+	type step struct {
+		crate      Crate
+		rust       string
+		rustNumber int
+		from       string
+	}
+	steps, err := collect(tx, query("steps"), func(rows *sql.Rows) (s step, err error) {
+		return s, rows.Scan(&s.crate.Name, &s.crate.Version, &s.rust, &s.rustNumber, &s.from)
+	}, sql.Named("candidate", candidate))
+	if err != nil {
+		return fmt.Errorf("list what moves: %w", err)
+	}
+	for _, s := range steps {
+		if s.from == "" {
+			continue // already locked
+		}
+		f.Changes = append(f.Changes, Change{Crate: s.crate.Name, From: s.from, To: s.crate.Version})
+		if s.rust == "" {
+			f.Undeclared = append(f.Undeclared, s.crate)
+		}
+		if f.Verdict == Blocked && f.NeedsRust == "" && s.rustNumber == needsRust {
+			f.NeedsRust, f.BlockedBy = s.rust, s.crate
+		}
+	}
+	return nil
+}
+
+func scanCrate(rows *sql.Rows) (c Crate, err error) {
+	return c, rows.Scan(&c.Name, &c.Version)
+}
