@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        shell: bash
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: govulncheck
+        if: runner.os == 'Linux'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  # Uses live advisory data, so it can fail for a few hours when one source is
+  # updated before the other. Do not make it a required check.
+  same-advisories-as-cargo-audit:
+    runs-on: ubuntu-latest
+    env:
+      LOCKFILES: >-
+        canonical/robigus/60fc594c7aee8dc65ae8800da368a02da34d2c8c
+        krusta-ai/krusta/a52c0c69adf678f98a72df4ab4d580d42f25a7b8
+        romunac/tierwatch/main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Compare advisory IDs
+        run: |
+          go build -o "$RUNNER_TEMP/cargo-unblock" .
+          cd "$RUNNER_TEMP"
+          for source in $LOCKFILES; do
+            echo "== $source"
+            curl -sSf "https://raw.githubusercontent.com/$source/Cargo.lock" -o Cargo.lock
+            # Both tools exit non-zero when they find something.
+            cargo-audit audit --json > audit.json || test -s audit.json
+            jq -r '[.vulnerabilities.list[], .warnings[][]] | .[].advisory.id // empty' audit.json | sort -u > expected
+            ./cargo-unblock --rust 1.85 > report || test $? -eq 2
+            grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}' report | sort -u > actual || true
+            diff expected actual
+            echo "$(wc -l < actual) advisories, same in both"
+          done
