@@ -33,6 +33,9 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	if len(args) > 0 && args[0] == "unblock" {
 		args = args[1:] // "cargo unblock" runs "cargo-unblock unblock"
 	}
+	if len(args) > 0 && args[0] == "hosts" {
+		return runHosts(args[1:], client, out, errs)
+	}
 	flags := flag.NewFlagSet("cargo unblock", flag.ContinueOnError)
 	flags.SetOutput(errs)
 	rust := flags.String("rust", "", "the Rust version you are pinned to, such as 1.93.1 (default: read from rust-toolchain.toml or Cargo.toml)")
