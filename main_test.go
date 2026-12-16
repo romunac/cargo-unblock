@@ -3,15 +3,23 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/romunac/cargo-unblock/internal/fetch"
 )
+
+// savedBuilds stands in for TierWatch, which does not build these crates.
+const savedBuilds = `{"format":1,"results":[
+	{"crate_name":"gix","crate_version":"0.91.0","toolchain":"1.92","target":"a","outcome":{"status":"pass"}},
+	{"crate_name":"gix","crate_version":"0.91.0","toolchain":"1.92","target":"b","outcome":{"status":"compile-error"}}]}`
 
 // savedClient serves the index files and the advisory saved in testdata/<project>.
 func savedClient(t *testing.T, project, advisoryID string) fetch.Client {
@@ -32,14 +40,18 @@ func savedClient(t *testing.T, project, advisoryID string) fetch.Client {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/all.zip" {
+		switch r.URL.Path {
+		case "/all.zip":
 			w.Write(archive.Bytes())
+			return
+		case "/builds.json":
+			w.Write([]byte(savedBuilds))
 			return
 		}
 		http.ServeFile(w, r, dir+"/index/"+path.Base(r.URL.Path))
 	}))
 	t.Cleanup(server.Close)
-	return fetch.Client{HTTP: server.Client(), AdvisoriesURL: server.URL + "/all.zip", IndexURL: server.URL}
+	return fetch.Client{HTTP: server.Client(), AdvisoriesURL: server.URL + "/all.zip", IndexURL: server.URL, BuildsURL: server.URL + "/builds.json"}
 }
 
 func robigusClient(t *testing.T) fetch.Client { return savedClient(t, "robigus", "RUSTSEC-2026-0576") }
@@ -55,7 +67,8 @@ func TestRobigusIsBlockedByGix(t *testing.T) {
 		"  RUSTSEC-2026-0576 (unsound, fixed in 0.9.4): `IndexMap::truncate` could lead to an inconsistent state\n" +
 		"  chain     gix 0.90.0 > gix-hash 0.28.1 > faster-hex 0.10.1 > heapless 0.8.0\n" +
 		"  BLOCKED   gix 0.91.0 declares Rust 1.95\n" +
-		"  smallest  Rust 1.93.1 -> at least 1.95, and gix 0.90.0 -> 0.91.0 in Cargo.toml\n"
+		"  smallest  Rust 1.93.1 -> at least 1.95, and gix 0.90.0 -> 0.91.0 in Cargo.toml\n" +
+		"  tierwatch gix 0.91.0 built on Rust 1.92 for 1 of 2 targets\n"
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("output:\n%s\nwant it to contain:\n%s", out.String(), want)
 	}
@@ -77,6 +90,98 @@ func TestKrustaIsBlockedByRusqlite(t *testing.T) {
 		"  smallest  Rust 1.85 -> at least 1.89.0, and rusqlite 0.32.1 -> 0.41.0 in Cargo.toml\n"
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("output:\n%s%s\nwant it to contain:\n%s", out.String(), errs.String(), want)
+	}
+}
+
+func TestJSON(t *testing.T) {
+	var out, errs bytes.Buffer
+	code := run([]string{"--json", "--rust", "1.93.1", "--lockfile", "testdata/robigus/Cargo.lock"}, robigusClient(t), &out, &errs)
+	if code != exitFindings {
+		t.Fatalf("exit code %d, want %d; stderr: %s", code, exitFindings, errs.String())
+	}
+	var got struct {
+		Format   int
+		Rust     string
+		Findings []struct {
+			Verdict   string
+			NeedsRust string                         `json:"needs_rust"`
+			BlockedBy struct{ Name, Version string } `json:"blocked_by"`
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("%v in:\n%s", err, out.String())
+	}
+	if got.Format != 1 || got.Rust != "1.93.1" || len(got.Findings) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	if f := got.Findings[0]; f.Verdict != "BLOCKED" || f.NeedsRust != "1.95" || f.BlockedBy.Name != "gix" {
+		t.Errorf("got %+v", f)
+	}
+}
+
+// project copies a saved lockfile into a new folder with the given other files.
+func project(t *testing.T, lockfile string, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	text, err := os.ReadFile(lockfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]string{"Cargo.lock": string(text)}
+	maps.Copy(all, files)
+	for name, text := range all {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(dir, "Cargo.lock")
+}
+
+func TestRustVersionIsReadFromTheProject(t *testing.T) {
+	path := project(t, "testdata/robigus/Cargo.lock", map[string]string{"rust-toolchain.toml": "[toolchain]\nchannel = \"1.93.1\"\n"})
+	var out, errs bytes.Buffer
+	run([]string{"--lockfile", path}, robigusClient(t), &out, &errs)
+	for _, want := range []string{"BLOCKED   gix 0.91.0", "Checked for Rust 1.93.1 (from rust-toolchain.toml)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s%s", want, out.String(), errs.String())
+		}
+	}
+}
+
+func TestNothingFound(t *testing.T) {
+	path := project(t, "testdata/robigus/Cargo.lock", map[string]string{"Cargo.lock": "version = 4\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n"})
+	for flag, want := range map[string]string{"--json": `"findings": []`, "--json=false": "No RustSec advisory"} {
+		var out, errs bytes.Buffer
+		code := run([]string{"--rust", "1.85", flag, "--lockfile", path}, robigusClient(t), &out, &errs)
+		if code != exitClean || !strings.Contains(out.String(), want) {
+			t.Errorf("%s: exit code %d, output:\n%s%s", flag, code, out.String(), errs.String())
+		}
+	}
+}
+
+func TestOfflineNeedsASavedCopy(t *testing.T) {
+	client := robigusClient(t)
+	client.CacheDir = t.TempDir()
+	args := []string{"--rust", "1.93.1", "--lockfile", "testdata/robigus/Cargo.lock"}
+	offline := append([]string{"--offline"}, args...)
+	var first, second, errs bytes.Buffer
+	if code := run(offline, client, &first, &errs); code != exitError || !strings.Contains(errs.String(), "without --offline") {
+		t.Errorf("nothing saved: exit code %d, stderr: %s", code, errs.String())
+	}
+	run(args, client, &first, &errs)
+	client.HTTP = nil // any request would now panic
+	if code := run(offline, client, &second, &errs); code != exitFindings || first.String() != second.String() {
+		t.Errorf("exit code %d, output:\n%s\nwant:\n%s", code, second.String(), first.String())
+	}
+}
+
+func TestVerdictsDoNotNeedTierWatch(t *testing.T) {
+	client := robigusClient(t)
+	client.BuildsURL += "/missing"
+	var out, errs bytes.Buffer
+	code := run([]string{"--rust", "1.93.1", "--lockfile", "testdata/robigus/Cargo.lock"}, client, &out, &errs)
+	if code != exitFindings || !strings.Contains(out.String(), "BLOCKED   gix") || !strings.Contains(errs.String(), "no TierWatch notes") {
+		t.Errorf("exit code %d, output:\n%s\nstderr: %s", code, out.String(), errs.String())
 	}
 }
 

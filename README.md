@@ -10,7 +10,7 @@ chain by hand. cargo-unblock does the tracing.
 This is the answer for [canonical/robigus issue 20](https://github.com/canonical/robigus/issues/20):
 
 ```text
-$ cargo unblock --rust 1.93.1
+$ cargo unblock
 heapless 0.8.0
   RUSTSEC-2026-0576 (unsound, fixed in 0.9.4): `IndexMap::truncate` could lead to an inconsistent state
   chain     gix 0.90.0 > gix-hash 0.28.1 > faster-hex 0.10.1 > heapless 0.8.0
@@ -25,20 +25,38 @@ heapless 0.8.0
 ```sh
 go install github.com/romunac/cargo-unblock@latest
 cd your-rust-project
-cargo unblock --rust 1.85
+cargo unblock
 ```
 
-`--rust` is the compiler you are pinned to. `--lockfile` reads a `Cargo.lock` somewhere
-else. You need a network connection, but not Rust itself: the tool reads `Cargo.lock`,
-the RustSec advisories from [OSV](https://osv.dev) and the crates.io index. It never
-changes your project.
+The tool reads `Cargo.lock`, the RustSec advisories from [OSV](https://osv.dev) and the
+crates.io index. It never changes your project, and it does not need Rust itself.
+
+| Option | Meaning |
+| --- | --- |
+| `--rust 1.85` | The compiler you are pinned to. Without it, the version comes from `rust-toolchain.toml`, or from `rust-version` in `Cargo.toml` if that names none or a moving channel such as `stable` |
+| `--lockfile PATH` | The `Cargo.lock` to read. The files above are looked for next to it |
+| `--offline` | Use only saved downloads, whatever their age |
+| `--json` | Print JSON for other programs. `format` is 1 and changes if a field's meaning does |
+
+Downloads are saved in your user cache folder and used again for 24 hours. Every report
+says when its advisories were downloaded.
 
 | Verdict | Meaning |
 | --- | --- |
 | `UPDATE` | The printed `cargo update` command should be enough |
 | `EDIT` | It fits your compiler, but a direct dependency needs a new version in `Cargo.toml` |
 | `BLOCKED` | Every newer release that carries the fix needs a newer compiler. The lowest one is shown |
-| `NO FIX` | No release avoids the vulnerable version yet |
+| `NO FIX` | No newer release avoids the vulnerable version yet |
+
+Some answers have extra lines:
+
+- `older`: going back to an older, compatible release avoids the problem on your
+  compiler. You lose that crate's newer fixes. Releases with other known advisories are
+  never offered.
+- `check`: a release declares no Rust version, so it may not build on your compiler.
+- `tierwatch`: how that release really built on your compiler, or the closest older one
+  tested, from [TierWatch](https://romunac.github.io/tierwatch/). It covers 50 `no_std`
+  crates and never changes the verdict.
 
 The exit code is 0 when nothing is found, 1 on an error and 2 when there are findings.
 
@@ -46,10 +64,8 @@ The exit code is 0 when nothing is found, 1 on an error and 2 when there are fin
 
 - **The compiler shown is a minimum.** Only the chain to the vulnerable crate is checked,
   so another new dependency could need a newer one. Confirm with `cargo check`.
-- **It never suggests going backwards.** An older release of a dependency sometimes avoids
-  the vulnerable crate on your current compiler. `BLOCKED` does not rule that out.
-- **It relies on declared versions.** A release that declares no `rust-version` is marked
-  `check`, because it may not build on your compiler.
+- **It relies on declared versions.** A wrong or missing `rust-version` can make the answer
+  wrong.
 - **Optional and platform-only dependencies count as used.** `Cargo.lock` lists them
   whether or not you compile them, so some findings may not affect your build.
 - **Only crates.io packages are checked.** Git and path dependencies end a chain.

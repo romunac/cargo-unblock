@@ -18,7 +18,8 @@ ranked AS (
                     c.undeclared,
                     CASE WHEN c.needs_rust > :rust THEN c.needs_rust END,
                     c.older,
-                    c.sort_key
+                    CASE WHEN NOT c.older THEN c.sort_key END,
+                    c.sort_key DESC
          ) AS position
   FROM wanted w
   JOIN candidate c ON c.crate = w.crate AND c.current = 1 AND req_matches(w.req, c.version)

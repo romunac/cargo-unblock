@@ -16,6 +16,7 @@ type world struct {
 	lock       []string
 	advisories []Advisory
 	releases   []string
+	builds     []Build
 }
 
 func vulnerable(crate string, events ...string) Advisory {
@@ -79,6 +80,9 @@ func (w world) explain(t *testing.T, rust string) []Finding {
 			t.Fatal(err)
 		}
 	}
+	if err := s.AddBuilds(w.builds); err != nil {
+		t.Fatal(err)
+	}
 	findings, err := s.Explain(rust)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +140,7 @@ func TestBlockedNamesTheLowestCompilerAndItsCause(t *testing.T) {
 	}.explainOne(t, "1.70")
 	check(t, "verdict", f.Verdict, Blocked)
 	check(t, "needs", f.NeedsRust, "1.95")
-	check(t, "blocked by", f.BlockedBy, Crate{"top", "2.0.0"})
+	check(t, "blocked by", f.BlockedBy, &Crate{"top", "2.0.0"})
 	check(t, "needs manifest edit", f.NeedsEdit, true)
 }
 
@@ -147,7 +151,7 @@ func TestNoFixWhenNothingFixedWasReleased(t *testing.T) {
 		releases:   []string{"low 1.0.0 1.60", "low 1.1.0 1.60"},
 	}.explainOne(t, "1.70")
 	check(t, "verdict", f.Verdict, NoFix)
-	check(t, "stuck at", f.StuckAt, Crate{"low", "1.0.0"})
+	check(t, "stuck at", f.StuckAt, &Crate{"low", "1.0.0"})
 }
 
 func TestNoFixWhenAParentHasNotAdoptedIt(t *testing.T) {
@@ -157,7 +161,7 @@ func TestNoFixWhenAParentHasNotAdoptedIt(t *testing.T) {
 		releases:   []string{"top 1.0.0 1.60: mid=^1", "mid 1.0.0 1.60: low=^1", "mid 1.1.0 1.60: low=^1", "low 1.0.0 1.60", "low 2.0.0 1.60"},
 	}.explainOne(t, "1.70")
 	check(t, "verdict", f.Verdict, NoFix)
-	check(t, "stuck at", f.StuckAt, Crate{"mid", "1.0.0"})
+	check(t, "stuck at", f.StuckAt, &Crate{"mid", "1.0.0"})
 	check(t, "fixed in", f.Advisories[0].FixedIn, "2.0.0")
 }
 
@@ -185,7 +189,7 @@ func TestEveryRouteToTheVulnerableCrateMustBeFixed(t *testing.T) {
 	}.explainOne(t, "1.70")
 	check(t, "verdict", f.Verdict, Blocked)
 	check(t, "needs", f.NeedsRust, "1.90")
-	check(t, "blocked by", f.BlockedBy, Crate{"right", "1.1.0"})
+	check(t, "blocked by", f.BlockedBy, &Crate{"right", "1.1.0"})
 	check(t, "needs manifest edit", f.NeedsEdit, false)
 }
 
@@ -314,7 +318,7 @@ func TestASecondCleanVersionOfTheCrateDoesNotHideTheFix(t *testing.T) {
 	check(t, "changes", f.Changes, []Change{{"low", "2.0.0", "2.0.1"}})
 }
 
-func TestDowngradesAreNotSuggested(t *testing.T) {
+func TestOlderReleaseIsASeparateOption(t *testing.T) {
 	// mid 1.0.0 predates the dependency on low and top still accepts it, but
 	// losing a crate's own fixes is not an answer to give without saying so.
 	f := world{
@@ -324,6 +328,68 @@ func TestDowngradesAreNotSuggested(t *testing.T) {
 	}.explainOne(t, "1.70")
 	check(t, "verdict", f.Verdict, Blocked)
 	check(t, "needs", f.NeedsRust, "1.90")
+	check(t, "older", f.Older, []Change{{"mid", "1.1.0", "1.0.0"}})
+}
+
+func TestOlderReleaseOfADirectDependency(t *testing.T) {
+	lowVulnerable := vulnerable("low", "1.0.0", "1.0.3")
+	old := func(id, crate, from, fixed string) Advisory {
+		return Advisory{ID: id, Crate: crate, Ranges: []Range{{from, fixed}}}
+	}
+	for name, test := range map[string]struct {
+		advisories []Advisory
+		releases   []string
+		want       []Change
+	}{
+		"closest clean release":         {nil, []string{"top 1.1.0 1.60", "top 1.2.0 1.60", "top 1.3.0 1.60: low=^1"}, []Change{{"top", "1.3.0", "1.2.0"}}},
+		"not across a breaking version": {nil, []string{"top 0.9.0 1.60", "top 1.3.0 1.60: low=^1"}, nil},
+		"not into another vulnerability": {[]Advisory{old("RUSTSEC-2020-0001", "top", "0.0.0-0", "1.2.1")},
+			[]string{"top 1.1.0 1.60", "top 1.3.0 1.60: low=^1"}, nil},
+		"an advisory on the locked version too changes nothing": {[]Advisory{old("RUSTSEC-2020-0002", "top", "0.0.0-0", "")},
+			[]string{"top 1.1.0 1.60", "top 1.3.0 1.60: low=^1"}, []Change{{"top", "1.3.0", "1.1.0"}}},
+		"not one that needs a newer compiler": {nil, []string{"top 1.1.0 1.80", "top 1.3.0 1.60: low=^1"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			findings := world{
+				lock:       []string{"local app 0.1.0: top", "top 1.3.0: low", "low 1.0.0"},
+				advisories: append(test.advisories, lowVulnerable),
+				releases:   append(test.releases, "low 1.0.0 1.60", "low 1.0.3 1.90"),
+			}.explain(t, "1.70")
+			check(t, "vulnerable", findings[0].Vulnerable.Name, "low")
+			check(t, "verdict", findings[0].Verdict, Blocked)
+			check(t, "older", findings[0].Older, test.want)
+		})
+	}
+}
+
+func TestFixIsNotAReleaseThatIsVulnerableItself(t *testing.T) {
+	f := world{
+		lock:       []string{"local app 0.1.0: low", "low 1.0.0"},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1"), {ID: "RUSTSEC-2026-0002", Crate: "low", Ranges: []Range{{"1.0.1", "1.0.3"}}}},
+		releases:   []string{"low 1.0.0 1.60", "low 1.0.1 1.60", "low 1.0.2 1.60", "low 1.0.3 1.60"},
+	}.explainOne(t, "1.70")
+	check(t, "changes", f.Changes, []Change{{"low", "1.0.0", "1.0.3"}})
+}
+
+func TestBuildNotes(t *testing.T) {
+	build := func(version, rust, target string, passed bool) Build {
+		return Build{Crate: "low", Version: version, Rust: rust, Target: target, Passed: passed}
+	}
+	f := world{
+		lock:       []string{"local app 0.1.0: low", "low 1.0.0"},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
+		releases:   []string{"low 1.0.0 1.60", "low 1.0.1 1.90"},
+		builds: []Build{
+			build("1.0.1", "1.60", "arm", false), // an older compiler says less than 1.70
+			build("1.0.1", "1.70", "arm", true),
+			build("1.0.1", "1.70", "arm", false), // the same target with other dependency versions
+			build("1.0.1", "1.70", "linux", false),
+			build("1.0.1", "1.80", "linux", true), // newer than the pinned compiler
+			build("1.0.0", "1.70", "arm", true),   // another version of the crate
+		},
+	}.explainOne(t, "1.70.1")
+	check(t, "verdict", f.Verdict, Blocked)
+	check(t, "builds", f.Builds, []BuildNote{{Crate: Crate{"low", "1.0.1"}, Rust: "1.70", Passed: 1, Targets: 2}})
 }
 
 func TestLocalDependencyCyclesEnd(t *testing.T) {

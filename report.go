@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/romunac/cargo-unblock/internal/store"
 )
@@ -15,18 +17,42 @@ a newer compiler still. Confirm a change with cargo check on your pinned toolcha
 // shownChains limits how many routes to a vulnerable crate one block lists.
 const shownChains = 3
 
+// result is what one run found. jsonFormat changes when a field is renamed,
+// removed or gets another meaning.
+type result struct {
+	Format               int             `json:"format"`
+	Rust                 string          `json:"rust"`
+	RustFrom             string          `json:"rust_from"` // "--rust" or the file it was read from
+	AdvisoriesDownloaded time.Time       `json:"advisories_downloaded"`
+	Findings             []store.Finding `json:"findings"`
+}
+
+const jsonFormat = 1
+
+func writeJSON(out io.Writer, r result) error {
+	if r.Findings == nil {
+		r.Findings = []store.Finding{} // [] and not null
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(r)
+}
+
 // writeReport prints the findings. Direct dependencies that lead to the same
 // package and have the same answer share one block.
-func writeReport(out io.Writer, rust string, findings []store.Finding) error {
-	if len(findings) == 0 {
-		_, err := fmt.Fprintln(out, "No RustSec advisory affects the crates.io packages in this lockfile.")
+func writeReport(out io.Writer, r result) error {
+	source := fmt.Sprintf("Checked for Rust %s (from %s) with advisories downloaded %s.\n",
+		r.Rust, r.RustFrom, r.AdvisoriesDownloaded.Format("2006-01-02 15:04 UTC"))
+	if len(r.Findings) == 0 {
+		_, err := io.WriteString(out, "No RustSec advisory affects the crates.io packages in this lockfile.\n"+source)
 		return err
 	}
 	type block struct{ head, answer string }
 	var order []block
 	chains := map[block][]string{}
-	for _, f := range findings {
-		key := block{head: head(f), answer: answer(f, rust)}
+	for _, f := range r.Findings {
+		key := block{head: head(f), answer: answer(f, r.Rust)}
 		if _, seen := chains[key]; !seen {
 			order = append(order, key)
 		}
@@ -44,7 +70,7 @@ func writeReport(out io.Writer, rust string, findings []store.Finding) error {
 		}
 		b.WriteString(key.answer + "\n")
 	}
-	b.WriteString(caution)
+	b.WriteString(source + caution)
 	_, err := io.WriteString(out, b.String())
 	return err
 }
@@ -91,21 +117,31 @@ func answer(f store.Finding, rust string) string {
 	case store.Edit:
 		line(string(f.Verdict), edit)
 	case store.Blocked:
-		line(string(f.Verdict), fmt.Sprintf("%s declares Rust %s", name(f.BlockedBy), f.NeedsRust))
+		line(string(f.Verdict), fmt.Sprintf("%s declares Rust %s", name(*f.BlockedBy), f.NeedsRust))
 		smallest := fmt.Sprintf("Rust %s -> at least %s", rust, f.NeedsRust)
 		if edit != "" {
 			smallest += ", and " + edit
 		}
 		line("smallest", smallest)
 	case store.NoFix:
-		if f.StuckAt == f.Vulnerable {
+		if *f.StuckAt == f.Vulnerable {
 			line(string(f.Verdict), "no unaffected newer release of "+f.Vulnerable.Name+" exists")
 		} else {
 			line(string(f.Verdict), "no release of "+f.StuckAt.Name+" accepts a fixed version yet")
 		}
 	}
+	if len(f.Older) > 0 {
+		moves := make([]string, len(f.Older))
+		for i, c := range f.Older {
+			moves[i] = fmt.Sprintf("%s %s -> %s", c.Crate, c.From, c.To)
+		}
+		line("older", "going back avoids it on Rust "+rust+", but loses newer fixes: "+strings.Join(moves, ", "))
+	}
 	for _, c := range f.Undeclared {
 		line("check", name(c)+" declares no Rust version, so it may not build on "+rust)
+	}
+	for _, n := range f.Builds {
+		line("tierwatch", fmt.Sprintf("%s built on Rust %s for %d of %d targets", name(n.Crate), n.Rust, n.Passed, n.Targets))
 	}
 	return b.String()
 }

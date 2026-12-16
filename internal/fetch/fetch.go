@@ -5,11 +5,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -22,25 +26,93 @@ import (
 const (
 	advisoriesURL = "https://osv-vulnerabilities.storage.googleapis.com/crates.io/all.zip"
 	indexURL      = "https://index.crates.io"
+	buildsURL     = "https://romunac.github.io/tierwatch/data/latest.json"
 
 	requestTimeout   = 60 * time.Second
 	maxDownloadBytes = 256 << 20
 	parallelRequests = 8
+	cacheLifetime    = 24 * time.Hour
 )
 
-// Client downloads from OSV and the crates.io index.
+// Client downloads from OSV, the crates.io index and TierWatch.
 type Client struct {
 	HTTP          *http.Client
 	AdvisoriesURL string
 	IndexURL      string
+	BuildsURL     string
+	CacheDir      string // empty to keep no downloads
+	Offline       bool   // use saved downloads of any age and never the network
 }
 
-// NewClient returns a Client for the public services.
+// NewClient returns a Client for the public services. It saves downloads in the
+// user's cache folder, or nowhere if there is no such folder.
 func NewClient() Client {
-	return Client{HTTP: &http.Client{Timeout: requestTimeout}, AdvisoriesURL: advisoriesURL, IndexURL: indexURL}
+	client := Client{HTTP: &http.Client{Timeout: requestTimeout}, AdvisoriesURL: advisoriesURL, IndexURL: indexURL, BuildsURL: buildsURL}
+	if base, err := os.UserCacheDir(); err == nil {
+		dir := filepath.Join(base, "cargo-unblock")
+		if os.MkdirAll(dir, 0o700) == nil {
+			client.CacheDir = dir
+		}
+	}
+	return client
 }
 
-func (c Client) get(ctx context.Context, url string) ([]byte, error) {
+func (c Client) cachePath(url string) string {
+	return filepath.Join(c.CacheDir, fmt.Sprintf("%x", sha256.Sum256([]byte(url))))
+}
+
+// get passes the content at url to parse, from the cache if the saved copy is
+// recent enough, and returns when it was downloaded. Content that parse rejects
+// is never saved, and a saved copy that it rejects is downloaded again.
+func (c Client) get(ctx context.Context, url string, parse func([]byte) error) (time.Time, error) {
+	if c.CacheDir != "" {
+		info, err := os.Stat(c.cachePath(url))
+		if err == nil && (c.Offline || time.Since(info.ModTime()) < cacheLifetime) {
+			body, err := os.ReadFile(c.cachePath(url))
+			if err == nil {
+				err = parse(body)
+			}
+			if err == nil || c.Offline {
+				return info.ModTime(), err
+			}
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return time.Time{}, err
+		}
+	}
+	if c.Offline {
+		return time.Time{}, fmt.Errorf("no saved copy of %s: run once without --offline", url)
+	}
+	body, err := c.download(ctx, url)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := parse(body); err != nil {
+		return time.Time{}, err
+	}
+	if c.CacheDir != "" {
+		if err := save(c.cachePath(url), body); err != nil {
+			return time.Time{}, fmt.Errorf("save download: %w", err)
+		}
+	}
+	return time.Now(), nil
+}
+
+// save replaces a file in one step, so a run that is stopped halfway, or another
+// run at the same time, never leaves part of a download behind.
+func save(path string, body []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), "partial-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name()) // fails harmlessly after the rename
+	_, err = file.Write(body)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func (c Client) download(ctx context.Context, url string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -84,15 +156,24 @@ type osvRecord struct {
 
 // Advisories downloads the RustSec advisories about the given crates. The export
 // repeats most of them under GHSA IDs, so only RUSTSEC entries are read, the set
-// cargo audit uses. Withdrawn advisories are left out.
-func (c Client) Advisories(ctx context.Context, crates map[string]bool) ([]store.Advisory, error) {
-	body, err := c.get(ctx, c.AdvisoriesURL)
+// cargo audit uses. Withdrawn advisories are left out. The time is when the
+// export was downloaded.
+func (c Client) Advisories(ctx context.Context, crates map[string]bool) ([]store.Advisory, time.Time, error) {
+	var advisories []store.Advisory
+	downloaded, err := c.get(ctx, c.AdvisoriesURL, func(body []byte) (err error) {
+		advisories, err = readAdvisories(body, crates)
+		return err
+	})
 	if err != nil {
-		return nil, fmt.Errorf("download advisories: %w", err)
+		return nil, time.Time{}, fmt.Errorf("get advisories: %w", err)
 	}
+	return advisories, downloaded, nil
+}
+
+func readAdvisories(body []byte, crates map[string]bool) ([]store.Advisory, error) {
 	archive, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
-		return nil, fmt.Errorf("open advisories: %w", err)
+		return nil, err
 	}
 	var all []store.Advisory
 	for _, file := range archive.File {
@@ -214,10 +295,18 @@ func (c Client) Releases(ctx context.Context, crates, keep []string) (map[string
 }
 
 func (c Client) crateReleases(ctx context.Context, crate string, keep map[string]bool) ([]store.Release, error) {
-	body, err := c.get(ctx, c.IndexURL+"/"+indexPath(crate))
+	var releases []store.Release
+	_, err := c.get(ctx, c.IndexURL+"/"+indexPath(crate), func(body []byte) (err error) {
+		releases, err = readReleases(body, keep)
+		return err
+	})
 	if err != nil {
-		return nil, fmt.Errorf("download releases of %s: %w", crate, err)
+		return nil, fmt.Errorf("get releases of %s: %w", crate, err)
 	}
+	return releases, nil
+}
+
+func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 	var releases []store.Release
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	for {
@@ -235,7 +324,7 @@ func (c Client) crateReleases(ctx context.Context, crate string, keep map[string
 		if err := decoder.Decode(&entry); errors.Is(err, io.EOF) {
 			return releases, nil
 		} else if err != nil {
-			return nil, fmt.Errorf("read releases of %s: %w", crate, err)
+			return nil, err
 		}
 		release := store.Release{Version: entry.Version, Yanked: entry.Yanked}
 		if _, err := cargover.RustNumber(entry.RustVersion); err == nil {
@@ -252,6 +341,49 @@ func (c Client) crateReleases(ctx context.Context, crate string, keep map[string
 		}
 		releases = append(releases, release)
 	}
+}
+
+// Builds downloads TierWatch's results: which crate versions really built on
+// which compilers and targets.
+func (c Client) Builds(ctx context.Context) ([]store.Build, error) {
+	var builds []store.Build
+	_, err := c.get(ctx, c.BuildsURL, func(body []byte) (err error) {
+		builds, err = readBuilds(body)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get TierWatch results: %w", err)
+	}
+	return builds, nil
+}
+
+func readBuilds(body []byte) ([]store.Build, error) {
+	const knownFormat = 1
+	var file struct {
+		Format  int `json:"format"`
+		Results []struct {
+			Crate     string `json:"crate_name"`
+			Version   string `json:"crate_version"`
+			Toolchain string `json:"toolchain"`
+			Target    string `json:"target"`
+			Outcome   struct {
+				Status string `json:"status"`
+			} `json:"outcome"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(body, &file); err != nil {
+		return nil, err
+	}
+	if file.Format != knownFormat {
+		return nil, fmt.Errorf("format %d is not supported, only %d", file.Format, knownFormat)
+	}
+	builds := make([]store.Build, 0, len(file.Results))
+	for _, r := range file.Results {
+		builds = append(builds, store.Build{
+			Crate: r.Crate, Version: r.Version, Rust: r.Toolchain, Target: r.Target, Passed: r.Outcome.Status == "pass",
+		})
+	}
+	return builds, nil
 }
 
 // indexPath is where the crates.io index keeps a crate's file.
