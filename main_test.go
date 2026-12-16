@@ -202,3 +202,12 @@ func TestErrorsExitWithOne(t *testing.T) {
 		}
 	}
 }
+
+func TestVersion(t *testing.T) {
+	var out, errs bytes.Buffer
+	// Needs no lockfile and no network.
+	code := run([]string{"unblock", "--version"}, fetch.Client{}, &out, &errs)
+	if code != exitClean || !strings.HasPrefix(out.String(), "cargo-unblock ") {
+		t.Errorf("exit code %d, output: %s%s", code, out.String(), errs.String())
+	}
+}

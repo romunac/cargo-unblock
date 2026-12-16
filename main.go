@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 
 	"github.com/romunac/cargo-unblock/internal/cargover"
 	"github.com/romunac/cargo-unblock/internal/fetch"
@@ -42,6 +43,7 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	path := flags.String("lockfile", "Cargo.lock", "the Cargo.lock to read")
 	asJSON := flags.Bool("json", false, "print JSON instead of text")
 	flags.BoolVar(&client.Offline, "offline", false, "use only saved downloads, whatever their age")
+	showVersion := flags.Bool("version", false, "print the version of this tool")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return exitClean
 	} else if err != nil {
@@ -53,6 +55,11 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	}
 	if flags.NArg() > 0 {
 		return fail(fmt.Errorf("unexpected argument %q", flags.Arg(0)))
+	}
+
+	if *showVersion {
+		fmt.Fprintln(out, "cargo-unblock", version())
+		return exitClean
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -72,6 +79,14 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 		return exitFindings
 	}
 	return exitClean
+}
+
+// version is the Git tag this was built from. Go records it in the binary.
+func version() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "unknown"
 }
 
 // pinnedRust returns the Rust version to check for and where it came from.
