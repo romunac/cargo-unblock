@@ -208,6 +208,31 @@ func (s *Store) AddReleases(crate string, releases []Release) error {
 	})
 }
 
+// Build is one TierWatch build of a crate version.
+type Build struct {
+	Crate, Version string
+	Rust           string // the compiler, such as 1.88
+	Target         string
+	Passed         bool
+}
+
+// AddBuilds stores TierWatch results.
+func (s *Store) AddBuilds(builds []Build) error {
+	return s.inTransaction(func(tx *sql.Tx) error {
+		for _, b := range builds {
+			number, err := cargover.RustNumber(b.Rust)
+			if err != nil {
+				return fmt.Errorf("build of %s: %w", b.Crate, err)
+			}
+			if _, err := tx.Exec(`INSERT INTO build_check (crate, version, rust, rust_number, target, passed) VALUES (?, ?, ?, ?, ?, ?)`,
+				b.Crate, b.Version, b.Rust, number, b.Target, b.Passed); err != nil {
+				return fmt.Errorf("store build of %s: %w", b.Crate, err)
+			}
+		}
+		return nil
+	})
+}
+
 // ChainCrates lists the crates whose releases Explain needs.
 func (s *Store) ChainCrates() ([]string, error) {
 	return collect(s.db, query("chain_crates"), func(rows *sql.Rows) (name string, err error) {

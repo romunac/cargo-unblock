@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,33 +22,49 @@ const (
 
 // Crate is a crate at one version.
 type Crate struct {
-	Name, Version string
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 // Change is a crate that has to move to another version.
 type Change struct {
-	Crate, From, To string
+	Crate string `json:"crate"`
+	From  string `json:"from"`
+	To    string `json:"to"`
 }
 
 // AdvisoryHit is an advisory that affects a locked package.
 type AdvisoryHit struct {
-	ID, Summary, Kind string
-	FixedIn           string // empty when the crate has no fixed version
+	ID      string `json:"id"`
+	Summary string `json:"summary"`
+	Kind    string `json:"kind"`
+	FixedIn string `json:"fixed_in,omitempty"` // empty when the crate has no fixed version
+}
+
+// BuildNote is what TierWatch saw when it built a release on a real compiler, the
+// newest it tried that is not newer than the pinned one.
+type BuildNote struct {
+	Crate   Crate  `json:"crate"`
+	Rust    string `json:"rust"`
+	Passed  int    `json:"targets_passed"`
+	Targets int    `json:"targets_tried"`
 }
 
 // Finding is the answer for one vulnerable package and one direct dependency.
 type Finding struct {
-	Advisories []AdvisoryHit // all solved by the same answer
-	Vulnerable Crate
-	Chain      []Crate  // from the direct dependency down to the vulnerable crate
-	RequiredBy []string // workspace, path or git packages that ask for the direct dependency
-	Verdict    Verdict
-	Changes    []Change
-	NeedsEdit  bool    // Cargo.toml has to change, also when Blocked
-	NeedsRust  string  // Blocked: the lowest compiler known to be needed
-	BlockedBy  Crate   // Blocked: the release that needs it
-	StuckAt    Crate   // NoFix: where the fix stops travelling up the chain
-	Undeclared []Crate // releases to move to that declare no Rust version
+	Advisories []AdvisoryHit `json:"advisories"` // all solved by the same answer
+	Vulnerable Crate         `json:"vulnerable"`
+	Chain      []Crate       `json:"chain"`       // from the direct dependency down to the vulnerable crate
+	RequiredBy []string      `json:"required_by"` // workspace, path or git packages that ask for the direct dependency
+	Verdict    Verdict       `json:"verdict"`
+	Changes    []Change      `json:"changes,omitempty"`
+	NeedsEdit  bool          `json:"needs_edit"`           // Cargo.toml has to change, also when Blocked
+	NeedsRust  string        `json:"needs_rust,omitempty"` // Blocked: the lowest compiler known to be needed
+	BlockedBy  *Crate        `json:"blocked_by,omitempty"` // Blocked: the release that needs it
+	StuckAt    *Crate        `json:"stuck_at,omitempty"`   // NoFix: where the fix stops travelling up the chain
+	Older      []Change      `json:"older,omitempty"`      // Blocked and NoFix: moving back to these also avoids it
+	Undeclared []Crate       `json:"undeclared,omitempty"` // releases to move to that declare no Rust version
+	Builds     []BuildNote   `json:"builds,omitempty"`     // for BlockedBy and Undeclared, where TierWatch has results
 }
 
 // hit is a locked package with the advisories that share a fixed version.
@@ -172,7 +189,7 @@ func explainPackage(tx *sql.Tx, hits []hit, rust int) ([]Finding, error) {
 }
 
 func explainHit(tx *sql.Tx, h hit, targets []AdvisoryHit, rust int) ([]Finding, error) {
-	if err := fillCandidates(tx, h.packageID, targets, rust); err != nil {
+	if err := fillCandidates(tx, h.packageID, targets, rust, false); err != nil {
 		return nil, err
 	}
 	type row struct {
@@ -203,6 +220,7 @@ func explainHit(tx *sql.Tx, h hit, targets []AdvisoryHit, rust int) ([]Finding, 
 			return nil, fmt.Errorf("trace the chain: %w", err)
 		}
 		if f.Verdict == NoFix {
+			f.StuckAt = &Crate{}
 			if err := tx.QueryRow(query("stuck_at"), sql.Named("direct", r.directID)).Scan(&f.StuckAt.Name, &f.StuckAt.Version); err != nil {
 				return nil, fmt.Errorf("find where the fix stops: %w", err)
 			}
@@ -211,12 +229,30 @@ func explainHit(tx *sql.Tx, h hit, targets []AdvisoryHit, rust int) ([]Finding, 
 		}
 		findings = append(findings, f)
 	}
+
+	stuck := func(f Finding) bool { return f.Verdict == Blocked || f.Verdict == NoFix }
+	if slices.ContainsFunc(findings, stuck) {
+		if err := fillCandidates(tx, h.packageID, targets, rust, true); err != nil {
+			return nil, err
+		}
+	}
+	for i := range findings {
+		f := &findings[i]
+		if stuck(*f) {
+			if err := addOlderOption(tx, f, rows[i].directID, rust); err != nil {
+				return nil, fmt.Errorf("look for an older release: %w", err)
+			}
+		}
+		if err := addBuilds(tx, f, rust); err != nil {
+			return nil, fmt.Errorf("read build results: %w", err)
+		}
+	}
 	return findings, nil
 }
 
 // fillCandidates works up the chain from the vulnerable package, so that when a
 // package is processed, everything below it already has its candidates.
-func fillCandidates(tx *sql.Tx, packageID int64, targets []AdvisoryHit, rust int) error {
+func fillCandidates(tx *sql.Tx, packageID int64, targets []AdvisoryHit, rust int, allowOlder bool) error {
 	for _, table := range []string{"pick", "candidate", "chain", "target"} {
 		if _, err := tx.Exec("DELETE FROM " + table); err != nil {
 			return err
@@ -249,7 +285,7 @@ func fillCandidates(tx *sql.Tx, packageID int64, targets []AdvisoryHit, rust int
 		if _, err := tx.Exec(`UPDATE candidate SET current = 0 WHERE crate = ?`, n.crate); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(query("candidates"), args...); err != nil {
+		if _, err := tx.Exec(query("candidates"), append(args, sql.Named("allow_older", allowOlder))...); err != nil {
 			return fmt.Errorf("find fixed releases of %s: %w", n.crate, err)
 		}
 		if _, err := tx.Exec(`UPDATE chain SET done = 1 WHERE package_id = ?`, n.id); err != nil {
@@ -259,32 +295,83 @@ func fillCandidates(tx *sql.Tx, packageID int64, targets []AdvisoryHit, rust int
 	return nil
 }
 
-// addSteps fills in what moves, what needs the newer compiler and which of the
-// releases declare none.
-func addSteps(tx *sql.Tx, f *Finding, candidate int64, needsRust int) error {
-	type step struct {
-		crate      Crate
-		rust       string
-		rustNumber int
-		from       string
-	}
+// step is a release that a candidate brings with it.
+type step struct {
+	crate      Crate
+	rust       string
+	rustNumber int
+	from       string // empty when the release is already locked
+}
+
+func (s step) change() Change { return Change{Crate: s.crate.Name, From: s.from, To: s.crate.Version} }
+
+// readSteps lists the releases to move to for a candidate, top first.
+func readSteps(tx *sql.Tx, candidate int64) ([]step, error) {
 	steps, err := collect(tx, query("steps"), func(rows *sql.Rows) (s step, err error) {
 		return s, rows.Scan(&s.crate.Name, &s.crate.Version, &s.rust, &s.rustNumber, &s.from)
 	}, sql.Named("candidate", candidate))
 	if err != nil {
-		return fmt.Errorf("list what moves: %w", err)
+		return nil, fmt.Errorf("list what moves: %w", err)
+	}
+	return slices.DeleteFunc(steps, func(s step) bool { return s.from == "" }), nil
+}
+
+// addSteps fills in what moves, what needs the newer compiler and which of the
+// releases declare none.
+func addSteps(tx *sql.Tx, f *Finding, candidate int64, needsRust int) error {
+	steps, err := readSteps(tx, candidate)
+	if err != nil {
+		return err
 	}
 	for _, s := range steps {
-		if s.from == "" {
-			continue // already locked
-		}
-		f.Changes = append(f.Changes, Change{Crate: s.crate.Name, From: s.from, To: s.crate.Version})
+		f.Changes = append(f.Changes, s.change())
 		if s.rust == "" {
 			f.Undeclared = append(f.Undeclared, s.crate)
 		}
 		if f.Verdict == Blocked && f.NeedsRust == "" && s.rustNumber == needsRust {
-			f.NeedsRust, f.BlockedBy = s.rust, s.crate
+			f.NeedsRust, f.BlockedBy = s.rust, &s.crate
 		}
+	}
+	return nil
+}
+
+// addOlderOption needs candidates filled with older releases allowed.
+func addOlderOption(tx *sql.Tx, f *Finding, directID int64, rust int) error {
+	var candidate int64
+	err := tx.QueryRow(query("older_option"), sql.Named("direct", directID), sql.Named("rust", rust)).Scan(&candidate)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	steps, err := readSteps(tx, candidate)
+	if err != nil {
+		return err
+	}
+	for _, s := range steps {
+		f.Older = append(f.Older, s.change())
+		if s.rust == "" && !slices.Contains(f.Undeclared, s.crate) {
+			f.Undeclared = append(f.Undeclared, s.crate)
+		}
+	}
+	return nil
+}
+
+func addBuilds(tx *sql.Tx, f *Finding, rust int) error {
+	crates := slices.Clone(f.Undeclared)
+	if f.BlockedBy != nil && !slices.Contains(crates, *f.BlockedBy) {
+		crates = append(crates, *f.BlockedBy)
+	}
+	for _, crate := range crates {
+		note := BuildNote{Crate: crate}
+		err := tx.QueryRow(query("builds"), sql.Named("crate", crate.Name), sql.Named("version", crate.Version), sql.Named("rust", rust)).
+			Scan(&note.Rust, &note.Passed, &note.Targets)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		f.Builds = append(f.Builds, note)
 	}
 	return nil
 }

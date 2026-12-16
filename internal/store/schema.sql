@@ -56,6 +56,17 @@ CREATE TABLE release_dependency (
   PRIMARY KEY (release_id, crate, req)
 ) STRICT, WITHOUT ROWID;
 
+-- What TierWatch saw when it built a crate on a real compiler.
+CREATE TABLE build_check (
+  crate       TEXT NOT NULL,
+  version     TEXT NOT NULL,
+  rust        TEXT NOT NULL,
+  rust_number INTEGER NOT NULL,
+  target      TEXT NOT NULL,
+  passed      INTEGER NOT NULL CHECK (passed IN (0, 1))
+) STRICT;
+CREATE INDEX build_check_release ON build_check (crate, version);
+
 -- Working tables for one vulnerable package and the advisories to fix together,
 -- refilled for each.
 
