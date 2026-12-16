@@ -77,3 +77,27 @@ func TestParseRejectsBrokenFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalCopyWithTheSameVersionAsARelease(t *testing.T) {
+	// As in tikv: the entry without a source means the local package.
+	packages, err := Parse(strings.NewReader(`version = 3
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["list 0.1.3"]
+[[package]]
+name = "list"
+version = "0.1.3"
+dependencies = ["list 0.1.3 (registry+https://github.com/rust-lang/crates.io-index)"]
+[[package]]
+name = "list"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app, local := packages[0].Dependencies[0], packages[1].Dependencies[0]; app != 1 || local != 2 {
+		t.Errorf("app depends on %d and the local copy on %d, want 1 and 2", app, local)
+	}
+}

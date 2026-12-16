@@ -74,13 +74,15 @@ func Parse(r io.Reader) ([]Package, error) {
 }
 
 // resolve finds the package a dependency entry means. Cargo writes "name", or
-// "name version", or "name version (source)", using the shortest clear form.
+// "name version", or "name version (source)", using the shortest clear form. A local package has no
+// source to write, so an entry that also fits a release means the local one.
 func resolve(text string, packages []Package, byName map[string][]int) (int, error) {
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
 		return 0, errors.New("empty dependency entry")
 	}
 	found, matches := 0, 0
+	local, locals := 0, 0
 	for _, i := range byName[fields[0]] {
 		p := packages[i]
 		if len(fields) > 1 && p.Version != fields[1] {
@@ -91,6 +93,13 @@ func resolve(text string, packages []Package, byName map[string][]int) (int, err
 		}
 		found = i
 		matches++
+		if p.Source == "" {
+			local = i
+			locals++
+		}
+	}
+	if matches > 1 && locals == 1 && len(fields) == 2 {
+		return local, nil
 	}
 	if matches != 1 {
 		return 0, fmt.Errorf("dependency %q matches %d packages in Cargo.lock", text, matches)
