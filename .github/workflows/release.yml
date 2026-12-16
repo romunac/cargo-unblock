@@ -1,0 +1,100 @@
+name: Release
+
+# Pushing a tag such as v1.2.3 publishes a release. Pull requests that touch the
+# build only build and try the downloads.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/build-release.sh
+      - go.mod
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # to see main, and for Go to find the tag
+      - name: Require a version tag on a commit from main
+        if: github.event_name == 'push'
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::The tag must look like v1.2.3 or v1.2.3-rc.1"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag points at a commit that is not on main"
+            exit 1
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # a release must not depend on a cache other runs can write
+      - run: go test ./...
+      - run: scripts/build-release.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: downloads
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  try:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux-amd64 }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
+          - { os: macos-latest, platform: darwin-arm64 }
+          - { os: windows-latest, platform: windows-amd64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: downloads
+          path: dist
+      - name: Check the version and a real lockfile
+        shell: bash
+        env:
+          NAME: cargo-unblock-${{ matrix.platform }}
+        run: |
+          tar -xzf "dist/$NAME.tar.gz"
+          version="$("$NAME/cargo-unblock" --version)"
+          echo "$version"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$version" = "cargo-unblock $GITHUB_REF_NAME"
+          fi
+          "$NAME/cargo-unblock" --rust 1.93.1 --lockfile testdata/robigus/Cargo.lock | tee report || test "${PIPESTATUS[0]}" -eq 2
+          grep -q "RUSTSEC-2026-0576" report
+
+  publish:
+    if: github.event_name == 'push'
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: downloads
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          options=(--verify-tag --generate-notes)
+          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then options+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* "${options[@]}"

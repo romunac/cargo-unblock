@@ -18,12 +18,28 @@ heapless 0.8.0
   smallest  Rust 1.93.1 -> at least 1.95, and gix 0.90.0 -> 0.91.0 in Cargo.toml
 ```
 
-> **Status:** early development. There are no releases yet, so you need Go to build it.
+> **Status:** early development.
+
+## Install
+
+Download the file for your computer from the
+[latest release](https://github.com/romunac/cargo-unblock/releases/latest), unpack it, and
+put the `cargo-unblock` program in a folder on your `PATH`, such as `~/.cargo/bin`.
+
+| Computer | File |
+| --- | --- |
+| Windows | `cargo-unblock-windows-amd64.tar.gz` |
+| Linux | `cargo-unblock-linux-amd64.tar.gz`, or `arm64` |
+| Mac | `cargo-unblock-darwin-arm64.tar.gz`, or `amd64` for an Intel Mac |
+
+`SHA256SUMS` has the checksums; `sha256sum --check --ignore-missing SHA256SUMS` compares
+them. The programs are not signed, so Windows or macOS may warn you the first time.
+
+With Go installed, this works too: `go install github.com/romunac/cargo-unblock@latest`
 
 ## Use
 
 ```sh
-go install github.com/romunac/cargo-unblock@latest
 cd your-rust-project
 cargo unblock
 ```
@@ -37,6 +53,7 @@ crates.io index. It never changes your project, and it does not need Rust itself
 | `--lockfile PATH` | The `Cargo.lock` to read. The files above are looked for next to it |
 | `--offline` | Use only saved downloads, whatever their age |
 | `--json` | Print JSON for other programs. `format` is 1 and changes if a field's meaning does |
+| `--version` | Print the version of this tool |
 
 Downloads are saved in your user cache folder and used again for 24 hours. Every report
 says when its advisories were downloaded.
@@ -114,6 +131,10 @@ from the bottom up, each crate on the chain gets the releases that could carry t
 and the compiler each one needs.
 
 Run the tests with `go test ./...`. They need no network.
+
+To publish a release, push a tag such as `v0.1.0` on a commit from `main`.
+[The workflow](.github/workflows/release.yml) builds the downloads with
+[scripts/build-release.sh](scripts/build-release.sh), tries them, and publishes them.
 
 ## License
 
