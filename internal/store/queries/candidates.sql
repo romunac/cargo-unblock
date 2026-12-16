@@ -1,5 +1,6 @@
 -- A release is a candidate when no target advisory affects it and every
--- requirement it places on a processed chain crate has a pick. Releases already
+-- requirement it places on a processed chain crate has a pick. It must not add an
+-- advisory that the locked versions of the crate do not have. Releases already
 -- in the lockfile are trusted to build on the pinned compiler.
 INSERT INTO candidate (package_id, release_id, crate, version, sort_key, older, needs_rust, undeclared)
 WITH done_crate AS (
@@ -9,15 +10,26 @@ usable AS (
   SELECT r.*, EXISTS (SELECT 1 FROM package p WHERE p.name = r.crate AND p.version = r.version) AS locked
   FROM release r
   WHERE r.crate = :crate
-    -- Nothing moves backwards. Older lines count only if one of them is locked too.
-    AND r.sort_key >= (SELECT MIN(p.sort_key) FROM package p WHERE p.name = r.crate)
+    -- Nothing moves backwards unless asked. Older lines count if one is locked too.
+    AND (:allow_older OR r.sort_key >= (SELECT MIN(p.sort_key) FROM package p WHERE p.name = r.crate))
     AND NOT EXISTS (
       SELECT 1
       FROM affected_range a
-      JOIN target ON target.advisory_id = a.advisory_id
       WHERE a.crate = r.crate
         AND r.sort_key >= a.from_key
         AND (a.fixed_key IS NULL OR r.sort_key < a.fixed_key)
+        AND (
+          a.advisory_id IN (SELECT advisory_id FROM target)
+          OR NOT EXISTS (
+            SELECT 1
+            FROM affected_range known
+            JOIN package p ON p.name = known.crate
+            WHERE known.advisory_id = a.advisory_id
+              AND known.crate = a.crate
+              AND p.sort_key >= known.from_key
+              AND (known.fixed_key IS NULL OR p.sort_key < known.fixed_key)
+          )
+        )
     )
 )
 SELECT :package, u.id, u.crate, u.version, u.sort_key,

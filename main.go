@@ -10,11 +10,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 
 	"github.com/romunac/cargo-unblock/internal/cargover"
 	"github.com/romunac/cargo-unblock/internal/fetch"
 	"github.com/romunac/cargo-unblock/internal/lockfile"
 	"github.com/romunac/cargo-unblock/internal/store"
+	"github.com/romunac/cargo-unblock/internal/toolchain"
 )
 
 const (
@@ -33,58 +35,78 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	}
 	flags := flag.NewFlagSet("cargo unblock", flag.ContinueOnError)
 	flags.SetOutput(errs)
-	rust := flags.String("rust", "", "the Rust version you are pinned to, such as 1.93.1 (required)")
+	rust := flags.String("rust", "", "the Rust version you are pinned to, such as 1.93.1 (default: read from rust-toolchain.toml or Cargo.toml)")
 	path := flags.String("lockfile", "Cargo.lock", "the Cargo.lock to read")
+	asJSON := flags.Bool("json", false, "print JSON instead of text")
+	flags.BoolVar(&client.Offline, "offline", false, "use only saved downloads, whatever their age")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return exitClean
 	} else if err != nil {
 		return exitError // flag has already printed the reason
 	}
+	fail := func(err error) int {
+		fmt.Fprintln(errs, "cargo unblock:", err)
+		return exitError
+	}
+	if flags.NArg() > 0 {
+		return fail(fmt.Errorf("unexpected argument %q", flags.Arg(0)))
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	findings, err := explain(ctx, client, *path, *rust, flags.Args())
+	found, err := explain(ctx, client, *path, *rust, errs)
 	if err != nil {
-		fmt.Fprintln(errs, "cargo unblock:", err)
-		return exitError
+		return fail(err)
 	}
-	if err := writeReport(out, *rust, findings); err != nil {
-		fmt.Fprintln(errs, "cargo unblock:", err)
-		return exitError
+	write := writeReport
+	if *asJSON {
+		write = writeJSON
 	}
-	if len(findings) > 0 {
+	if err := write(out, found); err != nil {
+		return fail(err)
+	}
+	if len(found.Findings) > 0 {
 		return exitFindings
 	}
 	return exitClean
 }
 
-func explain(ctx context.Context, client fetch.Client, path, rust string, extra []string) ([]store.Finding, error) {
-	if len(extra) > 0 {
-		return nil, fmt.Errorf("unexpected argument %q", extra[0])
+// pinnedRust returns the Rust version to check for and where it came from.
+func pinnedRust(flagValue, lockfilePath string) (rust, from string, err error) {
+	if flagValue != "" {
+		_, err := cargover.RustNumber(flagValue)
+		return flagValue, "--rust", err
 	}
-	if rust == "" {
-		return nil, errors.New("say which compiler you are pinned to, for example --rust 1.93.1")
+	rust, from, err = toolchain.Detect(filepath.Dir(lockfilePath))
+	if errors.Is(err, toolchain.ErrNotPinned) {
+		err = fmt.Errorf("%w next to %s: say which one you use, for example --rust 1.93.1", err, lockfilePath)
 	}
-	if _, err := cargover.RustNumber(rust); err != nil {
-		return nil, err
-	}
+	return rust, from, err
+}
+
+// explain prints a warning to warnings when it has to leave something out.
+func explain(ctx context.Context, client fetch.Client, path, rust string, warnings io.Writer) (result, error) {
+	found := result{Format: jsonFormat}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return found, err
 	}
 	defer file.Close()
 	packages, err := lockfile.Parse(file)
 	if err != nil {
-		return nil, err
+		return found, err
+	}
+	if found.Rust, found.RustFrom, err = pinnedRust(rust, path); err != nil {
+		return found, err
 	}
 
 	db, err := store.Open(":memory:")
 	if err != nil {
-		return nil, err
+		return found, err
 	}
 	defer db.Close()
 	if err := db.AddPackages(packages); err != nil {
-		return nil, err
+		return found, err
 	}
 	locked := map[string]bool{}
 	for _, p := range packages {
@@ -92,25 +114,33 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, extra 
 			locked[p.Name] = true
 		}
 	}
-	advisories, err := client.Advisories(ctx, locked)
+	advisories, downloaded, err := client.Advisories(ctx, locked)
 	if err != nil {
-		return nil, err
+		return found, err
 	}
+	found.AdvisoriesDownloaded = downloaded.UTC()
 	if err := db.AddAdvisories(advisories); err != nil {
-		return nil, err
+		return found, err
 	}
 	crates, err := db.ChainCrates()
-	if err != nil {
-		return nil, err
+	if err != nil || len(crates) == 0 {
+		return found, err
 	}
 	releases, err := client.Releases(ctx, crates, crates)
 	if err != nil {
-		return nil, err
+		return found, err
 	}
 	for _, crate := range crates {
 		if err := db.AddReleases(crate, releases[crate]); err != nil {
-			return nil, err
+			return found, err
 		}
 	}
-	return db.Explain(rust)
+	// The verdicts do not depend on TierWatch, so they are given without it too.
+	if builds, err := client.Builds(ctx); err != nil {
+		fmt.Fprintln(warnings, "cargo unblock: no TierWatch notes:", err)
+	} else if err := db.AddBuilds(builds); err != nil {
+		return found, err
+	}
+	found.Findings, err = db.Explain(found.Rust)
+	return found, err
 }
