@@ -96,6 +96,31 @@ func TestKrustaIsBlockedByRusqlite(t *testing.T) {
 	}
 }
 
+func TestAPinOlderThanTheLockfileIsPointedOut(t *testing.T) {
+	var out, errs bytes.Buffer
+	run([]string{"--rust", "1.70", "--lockfile", "testdata/robigus/Cargo.lock"}, robigusClient(t), &out, &errs)
+	want := "Note: gix 0.90.0 in this lockfile already declares Rust 1.88, newer than 1.70.\n"
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %q:\n%s%s", want, out.String(), errs.String())
+	}
+	out.Reset()
+	run([]string{"--rust", "1.93.1", "--lockfile", "testdata/robigus/Cargo.lock"}, robigusClient(t), &out, &errs)
+	if strings.Contains(out.String(), "Note:") {
+		t.Errorf("a note although nothing locked needs more than 1.93.1:\n%s", out.String())
+	}
+	out.Reset()
+	run([]string{"--json", "--rust", "1.70", "--lockfile", "testdata/robigus/Cargo.lock"}, robigusClient(t), &out, &errs)
+	var got struct {
+		LockedNeedsRust struct {
+			Crate struct{ Name string }
+			Rust  string
+		} `json:"locked_needs_rust"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.LockedNeedsRust.Crate.Name != "gix" || got.LockedNeedsRust.Rust != "1.88" {
+		t.Errorf("locked_needs_rust = %+v (%v)", got.LockedNeedsRust, err)
+	}
+}
+
 func TestJSON(t *testing.T) {
 	var out, errs bytes.Buffer
 	code := run([]string{"--json", "--rust", "1.93.1", "--lockfile", "testdata/robigus/Cargo.lock"}, robigusClient(t), &out, &errs)

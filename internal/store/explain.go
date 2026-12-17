@@ -380,6 +380,29 @@ func addBuilds(tx *sql.Tx, f *Finding, rust int) error {
 	return nil
 }
 
+// LockedRust is a locked release and the Rust version it declares.
+type LockedRust struct {
+	Crate Crate  `json:"crate"`
+	Rust  string `json:"rust"`
+}
+
+// NewestLockedRust returns the locked release, among the crates loaded with
+// AddReleases, that declares the newest Rust above the given one, or nil. Such a
+// release means the project already needs that compiler, so the pin may be too
+// old and the answers stricter than they need to be.
+func (s *Store) NewestLockedRust(rust string) (*LockedRust, error) {
+	rustNumber, err := cargover.RustNumber(rust)
+	if err != nil {
+		return nil, err
+	}
+	var found LockedRust
+	err = s.db.QueryRow(query("locked_rust"), sql.Named("rust", rustNumber)).Scan(&found.Crate.Name, &found.Crate.Version, &found.Rust)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &found, err
+}
+
 func scanCrate(rows *sql.Rows) (c Crate, err error) {
 	return c, rows.Scan(&c.Name, &c.Version)
 }

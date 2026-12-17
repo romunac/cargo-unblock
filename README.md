@@ -76,6 +76,10 @@ Some answers have extra lines:
   tested, from [TierWatch](https://romunac.github.io/tierwatch/). It covers 50 `no_std`
   crates and never changes the verdict.
 
+When a release already in your lockfile declares a newer Rust than the one checked for,
+the report adds a note: the pin is probably older than the compiler you really use, as
+happens when `rust-version` in `Cargo.toml` is the oldest supported one.
+
 The exit code is 0 when nothing is found, 1 on an error and 2 when there are findings.
 
 ## Which Servitor hosts to update first
