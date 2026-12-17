@@ -31,8 +31,8 @@ jobs:
         if: runner.os == 'Linux'
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
-  # Uses live advisory data, so it can fail for a few hours when one source is
-  # updated before the other. Do not make it a required check.
+  # Uses live advisory and crates.io data, so it can fail for a few hours when one
+  # source is updated before the other. Do not make it a required check.
   same-advisories-as-cargo-audit:
     runs-on: ubuntu-latest
     env:
@@ -53,6 +53,7 @@ jobs:
       - name: Compare advisory IDs
         run: |
           go build -o "$RUNNER_TEMP/cargo-unblock" .
+          go build -o "$RUNNER_TEMP/check-answers" ./scripts/check-answers
           cd "$RUNNER_TEMP"
           for source in $LOCKFILES; do
             echo "== $source"
@@ -64,4 +65,7 @@ jobs:
             grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}' report | sort -u > actual || true
             diff expected actual
             echo "$(wc -l < actual) advisories, same in both"
+            # Every answer has to agree with the crates.io index.
+            ./cargo-unblock --json --rust 1.85 > report.json || test $? -eq 2
+            ./check-answers -lockfile Cargo.lock < report.json
           done
