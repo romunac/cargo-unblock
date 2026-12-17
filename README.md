@@ -128,6 +128,10 @@ Nothing to install yet
 - **Optional and platform-only dependencies count as used.** `Cargo.lock` lists them
   whether or not you compile them, so some findings may not affect your build.
 - **Only crates.io packages are checked.** Git and path dependencies end a chain.
+- **An `EDIT` is a new major version.** Beyond code changes, the new release can drop a
+  feature you turn on, as tokenizers 1.0 dropped `onig`, or belong to a family of crates
+  that move together, as wasmtime and wasi-common do. Cargo refuses the edit until the
+  features and the other crates in `Cargo.toml` match.
 
 ## How it works
 
