@@ -56,6 +56,7 @@ type ForcedMove struct {
 	By    Crate  `json:"by"`
 	Crate string `json:"crate"`
 	Req   string `json:"req"`
+	New   bool   `json:"new,omitempty"` // no version is locked yet, so Cargo adds it
 
 	// Filled by CheckForcedMoves when the crate's releases are known.
 	Checked   bool    `json:"checked"`
@@ -386,7 +387,7 @@ func addForcedMoves(tx *sql.Tx, f *Finding) error {
 		by := Crate{Name: c.Crate, Version: c.To}
 		forced, err := collect(tx, query("forced_moves"), func(rows *sql.Rows) (m ForcedMove, err error) {
 			m.By = by
-			return m, rows.Scan(&m.Crate, &m.Req)
+			return m, rows.Scan(&m.Crate, &m.Req, &m.New)
 		}, sql.Named("crate", by.Name), sql.Named("version", by.Version))
 		if err != nil {
 			return fmt.Errorf("find what %s %s moves: %w", by.Name, by.Version, err)

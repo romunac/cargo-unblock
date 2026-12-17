@@ -47,7 +47,8 @@ func TestReleases(t *testing.T) {
 			`{"name":"renamed","package":"real","req":"^2","kind":"build"},` +
 			`{"name":"low_05","package":"low","req":"^0.5","kind":"normal","optional":true},` +
 			`{"name":"low","req":"^9","kind":"dev"},` +
-			`{"name":"unrelated","req":"^3","kind":"normal"}],"yanked":false,"rust_version":"1.60"}` + "\n" +
+			`{"name":"unrelated","req":"^3","kind":"normal","optional":true},` +
+			`{"name":"new","req":"^3","kind":"normal"}],"yanked":false,"rust_version":"1.60"}` + "\n" +
 			`{"name":"top-crate","vers":"1.1.0","deps":[],"yanked":true,"rust_version":"not-a-version"}` + "\n")})
 	got, err := client.Releases(context.Background(), []string{"top-crate"}, []string{"low", "real"})
 	if err != nil {
@@ -58,6 +59,7 @@ func TestReleases(t *testing.T) {
 			{Crate: "low", Req: "^1", Key: "low"},
 			{Crate: "real", Req: "^2", Key: "renamed"},
 			{Crate: "low", Req: "^0.5", Key: "low_05", Optional: true},
+			{Crate: "new", Req: "^3", Key: "new"}, // not kept, but a fix could add it
 		}},
 		{Version: "1.1.0", Yanked: true},
 	}}

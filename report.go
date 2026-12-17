@@ -279,6 +279,8 @@ func compatibleLine(version string) string {
 func forcedMoveLines(line func(label, text string), m store.ForcedMove, rust string) {
 	needs := fmt.Sprintf("%s needs %s %s", name(m.By), m.Crate, m.Req)
 	switch {
+	case !m.Checked && m.New:
+		// Most fixes add a crate or two; without their releases there is nothing to say.
 	case !m.Checked:
 		line("check", needs+", which no locked "+m.Crate+" meets, so Cargo moves it too, unchecked")
 	case m.ClashWith != nil:

@@ -363,7 +363,9 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 			if d.Package != "" {
 				name = d.Package
 			}
-			if d.Kind != "dev" && keep[name] {
+			// A requirement on a crate that is not locked is kept when it is not
+			// optional: a fix that brings it adds it to the lockfile.
+			if d.Kind != "dev" && (keep[name] || !d.Optional) {
 				release.Dependencies = append(release.Dependencies, store.Requirement{
 					Crate: name, Req: d.Req, Key: d.Name, Optional: d.Optional,
 				})
