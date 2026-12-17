@@ -93,6 +93,7 @@ type Release struct {
 	Version      string
 	RustVersion  string // empty when the release declares none
 	Yanked       bool
+	Links        string // the native library it links, if any
 	Dependencies []Requirement
 }
 
@@ -193,8 +194,8 @@ func (s *Store) AddReleases(crate string, releases []Release) error {
 				}
 				rust, rustNumber = r.RustVersion, number
 			}
-			result, err := tx.Exec(`INSERT INTO release (crate, version, sort_key, prerelease, yanked, rust_version, rust_number) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				crate, r.Version, key, cargover.IsPrerelease(r.Version), r.Yanked, rust, rustNumber)
+			result, err := tx.Exec(`INSERT INTO release (crate, version, sort_key, prerelease, yanked, rust_version, rust_number, links) VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))`,
+				crate, r.Version, key, cargover.IsPrerelease(r.Version), r.Yanked, rust, rustNumber, r.Links)
 			if err != nil {
 				return fmt.Errorf("store %s %s: %w", crate, r.Version, err)
 			}

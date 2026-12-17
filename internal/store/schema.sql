@@ -46,6 +46,7 @@ CREATE TABLE release (
   yanked       INTEGER NOT NULL CHECK (yanked IN (0, 1)),
   rust_version TEXT,  -- NULL when the release declares none
   rust_number  INTEGER,
+  links        TEXT,  -- the native library it links, which only one package may
   UNIQUE (crate, version)
 ) STRICT;
 

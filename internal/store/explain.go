@@ -67,6 +67,11 @@ type ForcedMove struct {
 	ClashReq  string  `json:"clash_with_req,omitempty"` // that requirement
 	MoveFirst *Change `json:"move_first,omitempty"`     // a version that crates staying keep locked, to move before the fix
 
+	// The native library that the release Cargo picks links, which the version
+	// that ClashWith keeps links too, and ClashReq then holds that version.
+	// Cargo allows one package per library.
+	ClashLinks string `json:"clash_links,omitempty"`
+
 	followed bool // FollowMoves has added what it asks for
 }
 
