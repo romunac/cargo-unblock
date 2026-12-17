@@ -52,12 +52,26 @@ func TestAMoveThatACrateStayingForbidsIsAClash(t *testing.T) {
 	check(t, "clash req", m.ClashReq, "~1.0")
 }
 
-// As with autocfg in helix: smartstring keeps autocfg 1.3.0 locked, so Cargo
-// refuses to move it for faster-hex unless it is moved first.
-func TestAVersionThatACrateStayingHoldsMovesFirst(t *testing.T) {
+// As with autocfg in helix: faster-hex 0.10.0 did not use autocfg, so updating
+// it does not free the autocfg 1.3.0 that smartstring uses, and Cargo refuses
+// to move it unless it is moved first.
+func TestAVersionTheUpdateDoesNotFreeMovesFirst(t *testing.T) {
 	w, extra := forcedWorld("^1")
+	w.lock = []string{"local app 0.1.0: top helper", "top 1.0.0: low", "low 1.0.0", "mio 1.0.0", "helper 1.0.0: mio"}
+	w.releases = []string{"top 1.0.0 1.60: low=^1", "low 1.0.0 1.60", "low 1.0.1 1.60: mio=^1.2"}
 	m := checkForced(t, w, extra, "1.80").AlsoMoves[0]
 	check(t, "move first", m.MoveFirst, &Change{"mio", "1.0.0", "1.2.0"})
+}
+
+// As with percent-encoding in lapce: form_urlencoded used it before, so
+// updating it frees the version, and Cargo moves it as long as every crate
+// that uses it accepts the new one.
+func TestAVersionTheUpdateFreesMovesWithIt(t *testing.T) {
+	w, extra := forcedWorld("^1")
+	m := checkForced(t, w, extra, "1.80").AlsoMoves[0]
+	check(t, "move first", m.MoveFirst, (*Change)(nil))
+	check(t, "picks", m.Picks, "1.3.0")
+	check(t, "fits", m.Fits, "1.2.0")
 }
 
 func TestAMoveNobodyHoldsIsLeftToCargoUnlessItNeedsANewerRust(t *testing.T) {
@@ -70,4 +84,24 @@ func TestAMoveNobodyHoldsIsLeftToCargoUnlessItNeedsANewerRust(t *testing.T) {
 	m = checkForced(t, w, extra, "1.80").AlsoMoves[0]
 	check(t, "needs rust", m.NeedsRust, "1.90")
 	check(t, "fits", m.Fits, "1.2.0")
+}
+
+// As with url in lapce: url 2.5.9 needs form_urlencoded ^1.2.3 and
+// percent-encoding ^2.3.2. form_urlencoded moves too, so it does not hold
+// percent-encoding back.
+func TestACrateThatMovesTooHoldsNothing(t *testing.T) {
+	s := world{
+		lock: []string{
+			"local app 0.1.0: url", "url 2.5.4: form pct", "form 1.2.1: pct", "pct 2.3.1",
+		},
+		advisories: []Advisory{vulnerable("url", "0.0.0-0", "2.5.9")},
+		releases:   []string{"url 2.5.4 1.60: form=^1.2.1 pct=^2.3.1", "url 2.5.9 1.60: form=^1.2.3 pct=^2.3.2"},
+	}
+	f := checkForced(t, s, []string{
+		"form 1.2.1 1.60: pct=^2.3.1", "form 1.2.3 1.60: pct=^2.3.2", "pct 2.3.1 1.60", "pct 2.3.2 1.60",
+	}, "1.80")
+	for _, m := range f.AlsoMoves {
+		check(t, m.Crate+" move first", m.MoveFirst, (*Change)(nil))
+		check(t, m.Crate+" picks", m.Picks != "", true)
+	}
 }

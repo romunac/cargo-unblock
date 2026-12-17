@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -65,12 +66,43 @@ func (s *Store) CheckForcedMoves(findings []Finding, rust string) error {
 	}
 	for i := range findings {
 		f := &findings[i]
+		// Crates that move with the fix, or are moved too, keep nothing locked.
 		moving := map[string]bool{}
 		for _, c := range f.Changes {
 			moving[c.Crate] = true
 		}
+		for _, m := range f.AlsoMoves {
+			moving[m.Crate] = true
+		}
+		// Cargo frees what the packages it updates depended on before, and keeps
+		// every other locked package where it is.
+		roots := make([][2]string, len(f.Changes))
+		for k, c := range f.Changes {
+			roots[k] = [2]string{c.Crate, c.From}
+		}
+		rootsJSON, err := json.Marshal(roots)
+		if err != nil {
+			return err
+		}
+		below, err := collect(s.db, `
+			WITH RECURSIVE down (id) AS (
+			  SELECT p.id
+			  FROM json_each(?) r
+			  JOIN package p ON p.name = json_extract(r.value, '$[0]') AND p.version = json_extract(r.value, '$[1]')
+			  UNION
+			  SELECT d.child_id FROM down JOIN dependency d ON d.parent_id = down.id
+			)
+			SELECT p.name || ' ' || p.version FROM down JOIN package p ON p.id = down.id`,
+			func(rows *sql.Rows) (key string, err error) { return key, rows.Scan(&key) }, string(rootsJSON))
+		if err != nil {
+			return err
+		}
+		freed := map[string]bool{}
+		for _, key := range below {
+			freed[key] = true
+		}
 		for j := range f.AlsoMoves {
-			if err := s.checkForcedMove(&f.AlsoMoves[j], moving, pin); err != nil {
+			if err := s.checkForcedMove(&f.AlsoMoves[j], moving, freed, pin); err != nil {
 				return fmt.Errorf("check what %s %s moves: %w", f.AlsoMoves[j].By.Name, f.AlsoMoves[j].By.Version, err)
 			}
 		}
@@ -78,7 +110,7 @@ func (s *Store) CheckForcedMoves(findings []Finding, rust string) error {
 	return nil
 }
 
-func (s *Store) checkForcedMove(m *ForcedMove, moving map[string]bool, pin int) error {
+func (s *Store) checkForcedMove(m *ForcedMove, moving, freed map[string]bool, pin int) error {
 	releases, err := collect(s.db, `
 		SELECT version, sort_key, COALESCE(rust_version, ''), COALESCE(rust_number, 0)
 		FROM release
@@ -96,9 +128,10 @@ func (s *Store) checkForcedMove(m *ForcedMove, moving map[string]bool, pin int) 
 	if len(allowed) == 0 {
 		return nil // nothing published meets it: leave it unchecked
 	}
-	// A crate that stays keeps its requirement, and Cargo keeps the version it
-	// uses locked. Cargo locks one release per compatible line, so that only
-	// matters when the version is in the line the new requirement asks for.
+	// A crate that stays keeps its requirement. Cargo locks one release per
+	// compatible line, so that only matters when the version it uses is in the
+	// line the new requirement asks for. Unless the update frees that version,
+	// Cargo also keeps it where it is.
 	users, err := collect(s.db, `
 		SELECT parent.name, parent.version, child.version
 		FROM package child
@@ -117,7 +150,9 @@ func (s *Store) checkForcedMove(m *ForcedMove, moving map[string]bool, pin int) 
 		if moving[user.Name] || !sameLine(uses, allowed) {
 			continue
 		}
-		held = uses
+		if !freed[m.Crate+" "+uses] {
+			held = uses
+		}
 		reqs, err := collect(s.db, `
 			SELECT d.req
 			FROM release r JOIN release_dependency d ON d.release_id = r.id
@@ -145,8 +180,8 @@ func (s *Store) checkForcedMove(m *ForcedMove, moving map[string]bool, pin int) 
 	m.Checked = true
 	fits := slices.IndexFunc(allowed, func(r forcedRelease) bool { return r.rustNumber <= pin })
 	if held != "" {
-		// Cargo will not move a version that a crate which stays has locked, so
-		// it has to be moved first, to a release that all of them accept.
+		// Cargo will not move a version that the update does not free, so it has
+		// to be moved first, to a release that every crate using it accepts.
 		if fits < 0 {
 			lowest := slices.MinFunc(allowed, func(a, b forcedRelease) int { return a.rustNumber - b.rustNumber })
 			m.Picks, m.NeedsRust = lowest.version, lowest.rust
