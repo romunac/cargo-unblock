@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,6 +184,9 @@ func answer(f store.Finding, rust string) string {
 		moves := make([]string, len(f.Older))
 		for i, c := range f.Older {
 			moves[i] = fmt.Sprintf("%s %s -> %s", c.Crate, c.From, c.To)
+			if slices.Contains(f.OlderEdit, c.Crate) {
+				moves[i] += " if Cargo.toml allows it"
+			}
 		}
 		line("older", "going back avoids it on Rust "+rust+", but loses newer fixes: "+strings.Join(moves, ", "))
 	}

@@ -69,7 +69,9 @@ advisories were downloaded.
 Some answers have extra lines:
 
 - `older`: going back to an older, compatible release avoids the problem on your
-  compiler. You lose that crate's newer fixes. Releases with other known advisories are
+  compiler. You lose that crate's newer fixes. It is offered only when the crates that
+  stay accept the older release, and says "if Cargo.toml allows it" when one of your own
+  crates asks for that crate. Releases with other known advisories are
   never offered.
 - `check`: a release declares no Rust version, so it may not build on your compiler.
 - `tierwatch`: how that release really built on your compiler, or the closest older one

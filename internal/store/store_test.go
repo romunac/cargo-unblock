@@ -483,6 +483,34 @@ func TestOlderReleaseOfADirectDependency(t *testing.T) {
 			check(t, "vulnerable", findings[0].Vulnerable.Name, "low")
 			check(t, "verdict", findings[0].Verdict, Blocked)
 			check(t, "older", findings[0].Older, test.want)
+			if test.want != nil {
+				// app asks for top in its own Cargo.toml, which may not allow going back.
+				check(t, "older edit", findings[0].OlderEdit, []string{"top"})
+			}
+		})
+	}
+}
+
+func TestOlderReleaseThatAnotherCrateRulesOut(t *testing.T) {
+	// As with geo-types in qdrant: geo stays where it is and asks for a newer
+	// geo-types than the one going back would pick, so Cargo refuses it.
+	for name, test := range map[string]struct {
+		req  string
+		want []Change
+	}{
+		"asks for at least the locked version": {"^1.3", nil},
+		"allows the older one":                 {"^1", []Change{{"top", "1.3.0", "1.2.0"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			findings := world{
+				lock:       []string{"local app 0.1.0: top other", "top 1.3.0: low", "other 1.0.0: top", "low 1.0.0"},
+				advisories: []Advisory{vulnerable("low", "1.0.0", "1.0.3")},
+				releases: []string{"top 1.2.0 1.60", "top 1.3.0 1.60: low=^1", "other 1.0.0 1.60: top=" + test.req,
+					"low 1.0.0 1.60", "low 1.0.3 1.90"},
+			}.explain(t, "1.70")
+			for _, f := range findings {
+				check(t, "older", f.Older, test.want)
+			}
 		})
 	}
 }
