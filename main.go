@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
+	"slices"
 
 	"github.com/romunac/cargo-unblock/internal/cargover"
 	"github.com/romunac/cargo-unblock/internal/fetch"
@@ -59,6 +61,7 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	path := flags.String("lockfile", "", "the Cargo.lock to read (default: the one in this folder or the nearest folder above it)")
 	asJSON := flags.Bool("json", false, "print JSON instead of text")
 	flags.BoolVar(&client.Offline, "offline", false, "use only saved downloads, whatever their age")
+	ignored := ignoreFlag(flags)
 	showVersion := flags.Bool("version", false, "print the version of this tool")
 	flags.Usage = func() {
 		fmt.Fprint(flags.Output(), usage)
@@ -96,7 +99,7 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	found, err := explain(ctx, client, *path, *rust, errs)
+	found, err := explain(ctx, client, *path, *rust, ignored, errs)
 	if err != nil {
 		return fail(err)
 	}
@@ -161,8 +164,25 @@ func pinnedRust(flagValue, lockfilePath string) (rust, from string, err error) {
 	return rust, from, err
 }
 
-// explain prints a warning to warnings when it has to leave something out.
-func explain(ctx context.Context, client fetch.Client, path, rust string, warnings io.Writer) (result, error) {
+// advisoryID is the form of the IDs that --ignore accepts.
+var advisoryID = regexp.MustCompile(`^RUSTSEC-[0-9]{4}-[0-9]{4,}$`)
+
+// ignoreFlag adds --ignore to flags and returns the IDs it collects.
+func ignoreFlag(flags *flag.FlagSet) map[string]bool {
+	ignored := map[string]bool{}
+	flags.Func("ignore", "leave out an advisory, such as RUSTSEC-2024-0436 (can be repeated)", func(id string) error {
+		if !advisoryID.MatchString(id) {
+			return fmt.Errorf("%q is not a RustSec advisory ID such as RUSTSEC-2024-0436", id)
+		}
+		ignored[id] = true
+		return nil
+	})
+	return ignored
+}
+
+// explain leaves out the advisories in ignore, and prints a warning to warnings
+// when it has to leave something else out.
+func explain(ctx context.Context, client fetch.Client, path, rust string, ignore map[string]bool, warnings io.Writer) (result, error) {
 	found := result{Format: jsonFormat}
 	file, err := os.Open(path)
 	if err != nil {
@@ -196,6 +216,11 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, warnin
 		return found, err
 	}
 	found.AdvisoriesDownloaded = downloaded.UTC()
+	for id := range ignore {
+		found.Ignored = append(found.Ignored, id)
+	}
+	slices.Sort(found.Ignored)
+	advisories = slices.DeleteFunc(advisories, func(a store.Advisory) bool { return ignore[a.ID] })
 	if err := db.AddAdvisories(advisories); err != nil {
 		return found, err
 	}

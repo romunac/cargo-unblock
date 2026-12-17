@@ -216,6 +216,32 @@ func TestNothingFound(t *testing.T) {
 	}
 }
 
+func TestIgnoredAdvisoriesAreLeftOutAndListed(t *testing.T) {
+	args := []string{"--rust", "1.93.1", "--lockfile", "testdata/robigus/Cargo.lock", "--ignore", "RUSTSEC-2026-0576", "--ignore", "RUSTSEC-2020-0001"}
+	var out, errs bytes.Buffer
+	code := run(args, robigusClient(t), &out, &errs)
+	if code != exitClean {
+		t.Errorf("exit code %d, want %d; stderr: %s", code, exitClean, errs.String())
+	}
+	for _, want := range []string{"No RustSec advisory", "Left out as asked: RUSTSEC-2020-0001, RUSTSEC-2026-0576.\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	run(append([]string{"--json"}, args...), robigusClient(t), &out, &errs)
+	var got struct{ Ignored []string }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || len(got.Ignored) != 2 {
+		t.Errorf("ignored = %v (%v) in:\n%s", got.Ignored, err, out.String())
+	}
+
+	errs.Reset()
+	if code := run([]string{"--ignore", "GHSA-xxxx-yyyy-zzzz"}, fetch.Client{}, &out, &errs); code != exitError || !strings.Contains(errs.String(), "RustSec advisory ID") {
+		t.Errorf("a wrong ID: exit code %d, stderr: %s", code, errs.String())
+	}
+}
+
 func TestOfflineNeedsASavedCopy(t *testing.T) {
 	client := robigusClient(t)
 	client.CacheDir = t.TempDir()

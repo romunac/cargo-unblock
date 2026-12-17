@@ -52,6 +52,7 @@ crates.io index. It never changes your project, and it does not need Rust itself
 | `--rust 1.85` | The compiler you are pinned to. Without it, the version comes from `rust-toolchain.toml`, or from `rust-version` in `Cargo.toml` if that names none or a moving channel such as `stable` |
 | `--lockfile PATH` | The `Cargo.lock` to read. The files above are looked for next to it. Without it, the nearest `Cargo.lock` in this folder or a folder above it is read, so it works from inside a workspace member |
 | `--offline` | Use only saved downloads, whatever their age |
+| `--ignore ID` | Leave out one advisory, such as `RUSTSEC-2024-0436`. Repeat it for more. The report lists what it left out |
 | `--json` | Print JSON for other programs. `format` is 1 and changes if a field's meaning does |
 | `--version` | Print the version of this tool |
 
@@ -114,7 +115,7 @@ Nothing to install yet
   temperature sensor does not count. In each group, hosts with the most vulnerabilities
   come first.
 - Hosts that `hosts.toml` leaves out are listed as not checked. `--file PATH` reads another
-  file.
+  file, and `--ignore ID` works as it does for a single lockfile.
 - Use a Servitor user with the `read_only_manager` role. The command only reads, and signs
   out when it is done. The address must be `https`, except on localhost.
 - It assumes each host runs what its lockfile says. Nothing checks that.
