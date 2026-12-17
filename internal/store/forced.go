@@ -15,7 +15,7 @@ import (
 func (s *Store) ForcedMoveCrates(findings []Finding) ([]string, error) {
 	var moved []string
 	for _, f := range findings {
-		for _, m := range f.AlsoMoves {
+		for _, m := range slices.Concat(f.AlsoMoves, f.OlderAlsoMoves) {
 			moved = append(moved, m.Crate)
 		}
 	}
@@ -65,48 +65,59 @@ func (s *Store) CheckForcedMoves(findings []Finding, rust string) error {
 	}
 	for i := range findings {
 		f := &findings[i]
-		// Crates that move with the fix, or are moved too, keep nothing locked.
-		moving := map[string]bool{}
-		for _, c := range f.Changes {
-			moving[c.Crate] = true
-		}
-		for _, m := range f.AlsoMoves {
-			moving[m.Crate] = true
-		}
-		// Cargo frees what the packages it updates depended on before, and keeps
-		// every other locked package where it is.
-		roots := make([][2]string, len(f.Changes))
-		for k, c := range f.Changes {
-			roots[k] = [2]string{c.Crate, c.From}
-		}
-		rootsJSON, err := json.Marshal(roots)
-		if err != nil {
+		if err := s.checkMoves(f.Changes, f.AlsoMoves, pin); err != nil {
 			return err
 		}
-		below, err := collect(s.db, `
-			WITH RECURSIVE down (id) AS (
-			  SELECT p.id
-			  FROM json_each(?) r
-			  JOIN package p ON p.name = json_extract(r.value, '$[0]') AND p.version = json_extract(r.value, '$[1]')
-			  UNION
-			  SELECT d.child_id FROM down JOIN dependency d ON d.parent_id = down.id
-			)
-			SELECT p.name || ' ' || p.version FROM down JOIN package p ON p.id = down.id`,
-			func(rows *sql.Rows) (key string, err error) { return key, rows.Scan(&key) }, string(rootsJSON))
-		if err != nil {
+		if err := s.checkMoves(f.Older, f.OlderAlsoMoves, pin); err != nil {
 			return err
 		}
-		freed := map[string]bool{}
-		for _, key := range below {
-			freed[key] = true
+	}
+	return nil
+}
+
+// checkMoves checks what one set of changes moves too.
+func (s *Store) checkMoves(changes []Change, moves []ForcedMove, pin int) error {
+	// Crates that move with the fix, or are moved too, keep nothing locked.
+	moving := map[string]bool{}
+	for _, c := range changes {
+		moving[c.Crate] = true
+	}
+	for _, m := range moves {
+		moving[m.Crate] = true
+	}
+	// Cargo frees what the packages it updates depended on before, and keeps
+	// every other locked package where it is.
+	roots := make([][2]string, len(changes))
+	for k, c := range changes {
+		roots[k] = [2]string{c.Crate, c.From}
+	}
+	rootsJSON, err := json.Marshal(roots)
+	if err != nil {
+		return err
+	}
+	below, err := collect(s.db, `
+		WITH RECURSIVE down (id) AS (
+		  SELECT p.id
+		  FROM json_each(?) r
+		  JOIN package p ON p.name = json_extract(r.value, '$[0]') AND p.version = json_extract(r.value, '$[1]')
+		  UNION
+		  SELECT d.child_id FROM down JOIN dependency d ON d.parent_id = down.id
+		)
+		SELECT p.name || ' ' || p.version FROM down JOIN package p ON p.id = down.id`,
+		func(rows *sql.Rows) (key string, err error) { return key, rows.Scan(&key) }, string(rootsJSON))
+	if err != nil {
+		return err
+	}
+	freed := map[string]bool{}
+	for _, key := range below {
+		freed[key] = true
+	}
+	for j := range moves {
+		if moves[j].Checked {
+			continue // from an earlier round
 		}
-		for j := range f.AlsoMoves {
-			if f.AlsoMoves[j].Checked {
-				continue // from an earlier round
-			}
-			if err := s.checkForcedMove(&f.AlsoMoves[j], moving, freed, pin); err != nil {
-				return fmt.Errorf("check what %s %s moves: %w", f.AlsoMoves[j].By.Name, f.AlsoMoves[j].By.Version, err)
-			}
+		if err := s.checkForcedMove(&moves[j], moving, freed, pin); err != nil {
+			return fmt.Errorf("check what %s %s moves: %w", moves[j].By.Name, moves[j].By.Version, err)
 		}
 	}
 	return nil
@@ -236,38 +247,53 @@ func (s *Store) FollowNewCrates(findings []Finding) (bool, error) {
 	added := false
 	for i := range findings {
 		f := &findings[i]
-		known := map[[2]string]bool{}
-		for _, c := range f.Changes {
-			known[[2]string{c.Crate, ""}] = true
+		for _, list := range []struct {
+			changes []Change
+			moves   *[]ForcedMove
+		}{{f.Changes, &f.AlsoMoves}, {f.Older, &f.OlderAlsoMoves}} {
+			more, err := s.followNewCrates(list.changes, list.moves)
+			if err != nil {
+				return false, err
+			}
+			added = added || more
 		}
-		for _, m := range f.AlsoMoves {
-			known[[2]string{m.Crate, m.Req}] = true
+	}
+	return added, nil
+}
+
+func (s *Store) followNewCrates(changes []Change, moves *[]ForcedMove) (bool, error) {
+	added := false
+	known := map[[2]string]bool{}
+	for _, c := range changes {
+		known[[2]string{c.Crate, ""}] = true
+	}
+	for _, m := range *moves {
+		known[[2]string{m.Crate, m.Req}] = true
+	}
+	for j := 0; j < len(*moves); j++ {
+		m := (*moves)[j]
+		if !m.New || !m.Checked || m.ClashWith != nil || m.followed {
+			continue
 		}
-		for j := 0; j < len(f.AlsoMoves); j++ {
-			m := f.AlsoMoves[j]
-			if !m.New || !m.Checked || m.ClashWith != nil || m.followed {
+		(*moves)[j].followed = true
+		by := Crate{Name: m.Crate, Version: m.Picks}
+		if m.Fits != "" {
+			by.Version = m.Fits // the release the pin leaves
+		}
+		forced, err := collect(s.db, query("forced_moves"), func(rows *sql.Rows) (next ForcedMove, err error) {
+			next.By = by
+			return next, rows.Scan(&next.Crate, &next.Req, &next.New)
+		}, sql.Named("crate", by.Name), sql.Named("version", by.Version))
+		if err != nil {
+			return false, fmt.Errorf("find what %s %s brings: %w", by.Name, by.Version, err)
+		}
+		for _, next := range forced {
+			if known[[2]string{next.Crate, ""}] || known[[2]string{next.Crate, next.Req}] {
 				continue
 			}
-			f.AlsoMoves[j].followed = true
-			by := Crate{Name: m.Crate, Version: m.Picks}
-			if m.Fits != "" {
-				by.Version = m.Fits // the release the pin leaves
-			}
-			forced, err := collect(s.db, query("forced_moves"), func(rows *sql.Rows) (next ForcedMove, err error) {
-				next.By = by
-				return next, rows.Scan(&next.Crate, &next.Req, &next.New)
-			}, sql.Named("crate", by.Name), sql.Named("version", by.Version))
-			if err != nil {
-				return false, fmt.Errorf("find what %s %s brings: %w", by.Name, by.Version, err)
-			}
-			for _, next := range forced {
-				if known[[2]string{next.Crate, ""}] || known[[2]string{next.Crate, next.Req}] {
-					continue
-				}
-				known[[2]string{next.Crate, next.Req}] = true
-				f.AlsoMoves = append(f.AlsoMoves, next)
-				added = true
-			}
+			known[[2]string{next.Crate, next.Req}] = true
+			*moves = append(*moves, next)
+			added = true
 		}
 	}
 	return added, nil

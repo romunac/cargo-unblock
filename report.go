@@ -143,6 +143,9 @@ func answer(f store.Finding, rust string) string {
 	for _, m := range f.AlsoMoves {
 		forcedMoveLines(line, m, rust)
 	}
+	for _, m := range f.OlderAlsoMoves {
+		forcedMoveLines(line, m, rust)
+	}
 	for _, n := range f.Builds {
 		line("tierwatch", fmt.Sprintf("%s built on Rust %s for %d of %d targets", name(n.Crate), n.Rust, n.Passed, n.Targets))
 	}

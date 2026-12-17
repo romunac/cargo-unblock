@@ -86,6 +86,9 @@ type Finding struct {
 	Undeclared []Crate       `json:"undeclared,omitempty"` // releases to move to that declare no Rust version
 	Builds     []BuildNote   `json:"builds,omitempty"`     // for BlockedBy and Undeclared, where TierWatch has results
 	AlsoMoves  []ForcedMove  `json:"also_moves,omitempty"` // Update and Edit: crates off the chain that move too, unchecked
+
+	// What going back to Older moves or adds too.
+	OlderAlsoMoves []ForcedMove `json:"older_also_moves,omitempty"`
 }
 
 // hit is a locked package with the advisories that share a fixed version.
@@ -375,27 +378,34 @@ func addSteps(tx *sql.Tx, f *Finding, candidate int64, needsRust int) error {
 
 // addForcedMoves lists what the releases to move to need from crates that are
 // not moving with them, at versions that no locked one meets.
-func addForcedMoves(tx *sql.Tx, f *Finding) error {
+func addForcedMoves(tx *sql.Tx, f *Finding) (err error) {
+	f.AlsoMoves, err = forcedMoves(tx, f.Changes)
+	return err
+}
+
+// forcedMoves lists what one set of changes moves too.
+func forcedMoves(tx *sql.Tx, changes []Change) ([]ForcedMove, error) {
 	moving := map[string]bool{}
-	for _, c := range f.Changes {
+	for _, c := range changes {
 		moving[c.Crate] = true
 	}
-	for _, c := range f.Changes {
+	var moves []ForcedMove
+	for _, c := range changes {
 		by := Crate{Name: c.Crate, Version: c.To}
 		forced, err := collect(tx, query("forced_moves"), func(rows *sql.Rows) (m ForcedMove, err error) {
 			m.By = by
 			return m, rows.Scan(&m.Crate, &m.Req, &m.New)
 		}, sql.Named("crate", by.Name), sql.Named("version", by.Version))
 		if err != nil {
-			return fmt.Errorf("find what %s %s moves: %w", by.Name, by.Version, err)
+			return nil, fmt.Errorf("find what %s %s moves: %w", by.Name, by.Version, err)
 		}
 		for _, m := range forced {
 			if !moving[m.Crate] {
-				f.AlsoMoves = append(f.AlsoMoves, m)
+				moves = append(moves, m)
 			}
 		}
 	}
-	return nil
+	return moves, nil
 }
 
 // addOlderOption needs candidates filled with older releases allowed.
@@ -417,7 +427,9 @@ func addOlderOption(tx *sql.Tx, f *Finding, directID int64, rust int) error {
 			f.Undeclared = append(f.Undeclared, s.crate)
 		}
 	}
-	return nil
+	// Going back can move or add crates too, as getrandom 0.3.3 adds wasi.
+	f.OlderAlsoMoves, err = forcedMoves(tx, f.Older)
+	return err
 }
 
 func addBuilds(tx *sql.Tx, f *Finding, rust int) error {
