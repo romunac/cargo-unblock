@@ -332,6 +332,18 @@ func TestEditToAReleaseAnotherMemberAlreadyLocks(t *testing.T) {
 	check(t, "verdict", f.Verdict, Edit)
 	check(t, "changes", f.Changes, []Change{{"top", "1.0.0", "2.0.0"}})
 	check(t, "required by", f.RequiredBy, []string{"app"})
+
+	// The other member already builds top 2.0.0, so its missing Rust version is
+	// no reason for a warning.
+	f = world{
+		lock: []string{
+			"local app 0.1.0: top@1.0.0", "local tool 0.1.0: top@2.0.0",
+			"top 1.0.0: low@1.0.0", "top 2.0.0: low@2.0.0", "low 1.0.0", "low 2.0.0",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "2.0.0")},
+		releases:   []string{"top 1.0.0 1.60: low=^1", "top 2.0.0 -: low=^2", "low 1.0.0 1.60", "low 2.0.0 1.60"},
+	}.explainOne(t, "1.70")
+	check(t, "undeclared", f.Undeclared, []Crate(nil))
 }
 
 // An old version can re-export the new one, as defmt 0.3 does, so the new one is

@@ -301,6 +301,7 @@ type step struct {
 	rust       string
 	rustNumber int
 	from       string // empty when the release is already locked
+	locked     bool   // the lockfile already has it, so it builds on the pinned compiler
 }
 
 func (s step) change() Change { return Change{Crate: s.crate.Name, From: s.from, To: s.crate.Version} }
@@ -308,7 +309,7 @@ func (s step) change() Change { return Change{Crate: s.crate.Name, From: s.from,
 // readSteps lists the releases to move to for a candidate, top first.
 func readSteps(tx *sql.Tx, candidate int64) ([]step, error) {
 	steps, err := collect(tx, query("steps"), func(rows *sql.Rows) (s step, err error) {
-		return s, rows.Scan(&s.crate.Name, &s.crate.Version, &s.rust, &s.rustNumber, &s.from)
+		return s, rows.Scan(&s.crate.Name, &s.crate.Version, &s.rust, &s.rustNumber, &s.from, &s.locked)
 	}, sql.Named("candidate", candidate))
 	if err != nil {
 		return nil, fmt.Errorf("list what moves: %w", err)
@@ -325,6 +326,9 @@ func addSteps(tx *sql.Tx, f *Finding, candidate int64, needsRust int) error {
 	}
 	for _, s := range steps {
 		f.Changes = append(f.Changes, s.change())
+		if s.locked {
+			continue // the candidate counted it as needing no newer compiler
+		}
 		if s.rust == "" {
 			f.Undeclared = append(f.Undeclared, s.crate)
 		}
@@ -350,7 +354,7 @@ func addOlderOption(tx *sql.Tx, f *Finding, directID int64, rust int) error {
 	}
 	for _, s := range steps {
 		f.Older = append(f.Older, s.change())
-		if s.rust == "" && !slices.Contains(f.Undeclared, s.crate) {
+		if s.rust == "" && !s.locked && !slices.Contains(f.Undeclared, s.crate) {
 			f.Undeclared = append(f.Undeclared, s.crate)
 		}
 	}
