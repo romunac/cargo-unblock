@@ -318,6 +318,22 @@ func TestASecondCleanVersionOfTheCrateDoesNotHideTheFix(t *testing.T) {
 	check(t, "changes", f.Changes, []Change{{"low", "2.0.0", "2.0.1"}})
 }
 
+// One workspace member already uses the fixed major version, so that release is
+// locked. Moving the other member to it is still a change.
+func TestEditToAReleaseAnotherMemberAlreadyLocks(t *testing.T) {
+	f := world{
+		lock: []string{
+			"local app 0.1.0: top@1.0.0", "local tool 0.1.0: top@2.0.0",
+			"top 1.0.0: low@1.0.0", "top 2.0.0: low@2.0.0", "low 1.0.0", "low 2.0.0",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "2.0.0")},
+		releases:   []string{"top 1.0.0 1.60: low=^1", "top 2.0.0 1.60: low=^2", "low 1.0.0 1.60", "low 2.0.0 1.60"},
+	}.explainOne(t, "1.70")
+	check(t, "verdict", f.Verdict, Edit)
+	check(t, "changes", f.Changes, []Change{{"top", "1.0.0", "2.0.0"}})
+	check(t, "required by", f.RequiredBy, []string{"app"})
+}
+
 // An old version can re-export the new one, as defmt 0.3 does, so the new one is
 // reached both directly and through the old one.
 func TestAReleaseReachedTwiceMovesOnce(t *testing.T) {

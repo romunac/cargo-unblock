@@ -1,7 +1,8 @@
 -- Every release the chosen candidate brings with it on the chain, top first,
 -- with the locked version each one replaces (empty when it is already locked).
 -- Grouped by release: a crate locked at two versions has a candidate for each, and
--- both can be the same release.
+-- both can be the same release. The top release replaces the package the
+-- candidate is for, even when another part of the project already locks it.
 WITH RECURSIVE tree (id, depth) AS (
   SELECT :candidate, 0
   UNION
@@ -12,7 +13,11 @@ WITH RECURSIVE tree (id, depth) AS (
   JOIN pick ON pick.package_id = c.package_id AND pick.crate = d.crate AND pick.req = d.req
 )
 SELECT r.crate, r.version, COALESCE(r.rust_version, ''), COALESCE(r.rust_number, 0),
-       CASE WHEN EXISTS (SELECT 1 FROM package p WHERE p.name = r.crate AND p.version = r.version) THEN ''
+       CASE WHEN t.depth = 0 THEN (
+              SELECT CASE WHEN p.version = r.version THEN '' ELSE p.version END
+              FROM candidate c JOIN package p ON p.id = c.package_id
+              WHERE c.id = :candidate)
+            WHEN EXISTS (SELECT 1 FROM package p WHERE p.name = r.crate AND p.version = r.version) THEN ''
             ELSE COALESCE((
               SELECT p.version
               FROM chain JOIN package p ON p.id = chain.package_id
