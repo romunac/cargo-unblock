@@ -56,6 +56,15 @@ type ForcedMove struct {
 	By    Crate  `json:"by"`
 	Crate string `json:"crate"`
 	Req   string `json:"req"`
+
+	// Filled by CheckForcedMoves when the crate's releases are known.
+	Checked   bool    `json:"checked"`
+	Picks     string  `json:"cargo_picks,omitempty"`    // what Cargo before 1.84 chooses
+	NeedsRust string  `json:"needs_rust,omitempty"`     // Picks declares a newer Rust than the pin
+	Fits      string  `json:"fits,omitempty"`           // the newest release that fits the pin, when Picks does not
+	ClashWith *Crate  `json:"clash_with,omitempty"`     // a locked crate whose requirement no release meets as well
+	ClashReq  string  `json:"clash_with_req,omitempty"` // that requirement
+	MoveFirst *Change `json:"move_first,omitempty"`     // a version that crates staying keep locked, to move before the fix
 }
 
 // Finding is the answer for one vulnerable package and one direct dependency.

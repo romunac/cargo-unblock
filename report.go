@@ -141,8 +141,7 @@ func answer(f store.Finding, rust string) string {
 		line("check", name(c)+" declares no Rust version, so it may not build on "+rust)
 	}
 	for _, m := range f.AlsoMoves {
-		line("check", fmt.Sprintf("%s needs %s %s, which no locked %s meets, so Cargo moves it too, unchecked",
-			name(m.By), m.Crate, m.Req, m.Crate))
+		forcedMoveLines(line, m, rust)
 	}
 	for _, n := range f.Builds {
 		line("tierwatch", fmt.Sprintf("%s built on Rust %s for %d of %d targets", name(n.Crate), n.Rust, n.Passed, n.Targets))
@@ -162,4 +161,24 @@ func updateCommand(changes []store.Change) string {
 		command += fmt.Sprintf(" %s@%s", c.Crate, c.From)
 	}
 	return command
+}
+
+// forcedMoveLines explains a crate off the chain that a fix moves too. A move
+// that Cargo makes without trouble needs no line.
+func forcedMoveLines(line func(label, text string), m store.ForcedMove, rust string) {
+	needs := fmt.Sprintf("%s needs %s %s", name(m.By), m.Crate, m.Req)
+	switch {
+	case !m.Checked:
+		line("check", needs+", which no locked "+m.Crate+" meets, so Cargo moves it too, unchecked")
+	case m.ClashWith != nil:
+		line("check", fmt.Sprintf("%s, but %s asks for %s, so Cargo refuses this update", needs, name(*m.ClashWith), m.ClashReq))
+	case m.MoveFirst != nil:
+		line("check", fmt.Sprintf("%s, and other crates keep %s %s locked, so move it first:", needs, m.Crate, m.MoveFirst.From))
+		line("", fmt.Sprintf("cargo update %s@%s --precise %s", m.Crate, m.MoveFirst.From, m.MoveFirst.To))
+	case m.NeedsRust != "" && m.Fits != "":
+		line("check", fmt.Sprintf("%s: Cargo picks %s, which declares Rust %s, so pin an older one:", needs, m.Picks, m.NeedsRust))
+		line("", fmt.Sprintf("cargo update %s@%s --precise %s", m.Crate, m.Picks, m.Fits))
+	case m.NeedsRust != "":
+		line("check", fmt.Sprintf("%s, and every such release needs a newer Rust than %s: %s %s declares %s", needs, rust, m.Crate, m.Picks, m.NeedsRust))
+	}
 }

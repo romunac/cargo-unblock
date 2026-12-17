@@ -21,3 +21,30 @@ func TestCratesThatMoveTooGetACheckLine(t *testing.T) {
 		t.Errorf("got:\n%s\nwant a line:\n%s", got, want)
 	}
 }
+
+func TestCheckedMovesSayWhatCargoDoes(t *testing.T) {
+	by := store.Crate{Name: "tokio", Version: "1.51.6"}
+	helper := store.Crate{Name: "signal-hook-mio", Version: "0.2.4"}
+	for name, test := range map[string]struct {
+		move store.ForcedMove
+		want string
+	}{
+		"clash": {store.ForcedMove{By: by, Crate: "mio", Req: "^1.2.0", Checked: true, ClashWith: &helper, ClashReq: "~1.0"},
+			"  check     tokio 1.51.6 needs mio ^1.2.0, but signal-hook-mio 0.2.4 asks for ~1.0, so Cargo refuses this update\n"},
+		"move first": {store.ForcedMove{By: by, Crate: "mio", Req: "^1.2.0", Checked: true, MoveFirst: &store.Change{Crate: "mio", From: "1.0.2", To: "1.2.0"}},
+			"  check     tokio 1.51.6 needs mio ^1.2.0, and other crates keep mio 1.0.2 locked, so move it first:\n" +
+				"            cargo update mio@1.0.2 --precise 1.2.0\n"},
+		"pin an older one": {store.ForcedMove{By: by, Crate: "mio", Req: "^1.2.0", Checked: true, Picks: "1.3.0", NeedsRust: "1.90", Fits: "1.2.0"},
+			"  check     tokio 1.51.6 needs mio ^1.2.0: Cargo picks 1.3.0, which declares Rust 1.90, so pin an older one:\n" +
+				"            cargo update mio@1.3.0 --precise 1.2.0\n"},
+		"nothing fits": {store.ForcedMove{By: by, Crate: "mio", Req: "^1.2.0", Checked: true, Picks: "1.2.0", NeedsRust: "1.90"},
+			"  check     tokio 1.51.6 needs mio ^1.2.0, and every such release needs a newer Rust than 1.80: mio 1.2.0 declares 1.90\n"},
+		"nothing to say": {store.ForcedMove{By: by, Crate: "mio", Req: "^1.2.0", Checked: true, Picks: "1.2.0"}, ""},
+	} {
+		var b strings.Builder
+		forcedMoveLines(func(label, text string) { writeLine(&b, label, text) }, test.move, "1.80")
+		if b.String() != test.want {
+			t.Errorf("%s:\n got %q\nwant %q", name, b.String(), test.want)
+		}
+	}
+}

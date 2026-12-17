@@ -31,6 +31,16 @@ func vulnerable(crate string, events ...string) Advisory {
 
 func (w world) explain(t *testing.T, rust string) []Finding {
 	t.Helper()
+	findings, err := w.load(t).Explain(rust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return findings
+}
+
+// load fills a store with the world.
+func (w world) load(t *testing.T) *Store {
+	t.Helper()
 	s, err := Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +75,19 @@ func (w world) explain(t *testing.T, rust string) []Finding {
 	if err := s.AddAdvisories(w.advisories); err != nil {
 		t.Fatal(err)
 	}
+	for crate, releases := range w.releasesByCrate(t) {
+		if err := s.AddReleases(crate, releases); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AddBuilds(w.builds); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func (w world) releasesByCrate(t *testing.T) map[string][]Release {
+	t.Helper()
 	crates := map[string][]Release{}
 	for _, line := range w.releases {
 		head, deps, _ := strings.Cut(line, ":")
@@ -82,19 +105,7 @@ func (w world) explain(t *testing.T, rust string) []Finding {
 		}
 		crates[f[0]] = append(crates[f[0]], r)
 	}
-	for crate, releases := range crates {
-		if err := s.AddReleases(crate, releases); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := s.AddBuilds(w.builds); err != nil {
-		t.Fatal(err)
-	}
-	findings, err := s.Explain(rust)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return findings
+	return crates
 }
 
 func (w world) explainOne(t *testing.T, rust string) Finding {
