@@ -337,6 +337,26 @@ func TestAReleaseReachedTwiceMovesOnce(t *testing.T) {
 	check(t, "changes", f.Changes, []Change{{"shim", "1.1.0", "1.1.1"}, {"low", "1.0.0", "2.0.0"}})
 }
 
+// As in rustdesk: time 0.1 and 0.3 are both locked. The second locked line must
+// not make an older 0.3 release look like an update, even when it fits the
+// compiler and the fix does not.
+func TestNoDowngradeWithinALockedLine(t *testing.T) {
+	f := world{
+		lock: []string{
+			"local app 0.1.0: top old", "top 1.0.0: time@0.3.36", "old 1.0.0: time@0.1.45",
+			"time 0.1.45", "time 0.3.36",
+		},
+		advisories: []Advisory{vulnerable("time", "0.3.6", "0.3.47")},
+		releases: []string{
+			"top 1.0.0 1.60: time=^0.3", "old 1.0.0 1.60: time=^0.1",
+			"time 0.1.45 1.60", "time 0.3.5 1.60", "time 0.3.36 1.60", "time 0.3.47 1.81",
+		},
+	}.explainOne(t, "1.80")
+	check(t, "verdict", f.Verdict, Blocked)
+	check(t, "changes", f.Changes, []Change{{"time", "0.3.36", "0.3.47"}})
+	check(t, "older", f.Older, []Change{{"time", "0.3.36", "0.3.5"}})
+}
+
 func TestOlderReleaseIsASeparateOption(t *testing.T) {
 	// mid 1.0.0 predates the dependency on low and top still accepts it, but
 	// losing a crate's own fixes is not an answer to give without saying so.
@@ -441,24 +461,4 @@ func TestExplainFailsWithoutReleaseData(t *testing.T) {
 	if _, err := s.Explain("1.70"); err == nil {
 		t.Error("Explain succeeded with no release data, want an error instead of a false NO FIX")
 	}
-}
-
-// As in rustdesk: time 0.1 and 0.3 are both locked. The second locked line must
-// not make an older 0.3 release look like an update, even when it fits the
-// compiler and the fix does not.
-func TestNoDowngradeWithinALockedLine(t *testing.T) {
-	f := world{
-		lock: []string{
-			"local app 0.1.0: top old", "top 1.0.0: time@0.3.36", "old 1.0.0: time@0.1.45",
-			"time 0.1.45", "time 0.3.36",
-		},
-		advisories: []Advisory{vulnerable("time", "0.3.6", "0.3.47")},
-		releases: []string{
-			"top 1.0.0 1.60: time=^0.3", "old 1.0.0 1.60: time=^0.1",
-			"time 0.1.45 1.60", "time 0.3.5 1.60", "time 0.3.36 1.60", "time 0.3.47 1.81",
-		},
-	}.explainOne(t, "1.80")
-	check(t, "verdict", f.Verdict, Blocked)
-	check(t, "changes", f.Changes, []Change{{"time", "0.3.36", "0.3.47"}})
-	check(t, "older", f.Older, []Change{{"time", "0.3.36", "0.3.5"}})
 }
