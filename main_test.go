@@ -211,3 +211,22 @@ func TestVersion(t *testing.T) {
 		t.Errorf("exit code %d, output: %s%s", code, out.String(), errs.String())
 	}
 }
+
+func TestHelp(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"unblock", "-h"}, {"hosts", "--help"}} {
+		var out, errs bytes.Buffer
+		if code := run(args, fetch.Client{}, &out, &errs); code != exitClean {
+			t.Errorf("%v: exit %d, want %d", args, code, exitClean)
+		}
+		for _, want := range []string{"Usage:", "Exit status:"} {
+			if !strings.Contains(errs.String(), want) {
+				t.Errorf("%v: help has no %q:\n%s", args, want, errs.String())
+			}
+		}
+	}
+	var out, errs bytes.Buffer
+	run([]string{"-h"}, fetch.Client{}, &out, &errs)
+	if !strings.Contains(errs.String(), "cargo unblock hosts") {
+		t.Errorf("help does not mention the hosts command:\n%s", errs.String())
+	}
+}
