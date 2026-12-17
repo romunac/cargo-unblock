@@ -6,9 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -40,6 +42,7 @@ cargo unblock --lockfile PATH on that lockfile.
 func runHosts(args []string, client fetch.Client, out, errs io.Writer) int {
 	flags := flag.NewFlagSet("cargo unblock hosts", flag.ContinueOnError)
 	flags.SetOutput(errs)
+	ignored := ignoreFlag(flags)
 	path := flags.String("file", "hosts.toml", "the file that says which Cargo.lock each Servitor host runs")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return exitClean
@@ -55,11 +58,11 @@ func runHosts(args []string, client fetch.Client, out, errs io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	hosts, err := explainHosts(ctx, client, *path, errs)
+	hosts, err := explainHosts(ctx, client, *path, ignored, errs)
 	if err != nil {
 		return fail(err)
 	}
-	if err := writeHosts(out, hosts); err != nil {
+	if err := writeHosts(out, hosts, ignored); err != nil {
 		return fail(err)
 	}
 	for _, h := range hosts {
@@ -112,7 +115,7 @@ func servitorLogin() (fetch.ServitorLogin, error) {
 	return login, nil
 }
 
-func explainHosts(ctx context.Context, client fetch.Client, path string, warnings io.Writer) ([]store.HostStatus, error) {
+func explainHosts(ctx context.Context, client fetch.Client, path string, ignore map[string]bool, warnings io.Writer) ([]store.HostStatus, error) {
 	entries, err := readHosts(path)
 	if err != nil {
 		return nil, err
@@ -153,7 +156,7 @@ func explainHosts(ctx context.Context, client fetch.Client, path string, warning
 		found, done := explained[key]
 		if !done {
 			// The only warning is about TierWatch notes, which are not shown here.
-			if found, err = explain(ctx, client, e.Lockfile, e.Rust, nil, io.Discard); err != nil {
+			if found, err = explain(ctx, client, e.Lockfile, e.Rust, ignore, io.Discard); err != nil {
 				return nil, fmt.Errorf("%s: %w", e.Lockfile, err)
 			}
 			explained[key] = found
@@ -165,7 +168,7 @@ func explainHosts(ctx context.Context, client fetch.Client, path string, warning
 	return db.HostOrder()
 }
 
-func writeHosts(out io.Writer, hosts []store.HostStatus) error {
+func writeHosts(out io.Writer, hosts []store.HostStatus, ignored map[string]bool) error {
 	var b strings.Builder
 	var group store.HostGroup
 	for _, h := range hosts {
@@ -178,7 +181,11 @@ func writeHosts(out io.Writer, hosts []store.HostStatus) error {
 		}
 		b.WriteString("  " + hostLine(h) + "\n")
 	}
-	b.WriteString("\n" + hostsCaution)
+	b.WriteString("\n")
+	if len(ignored) > 0 {
+		b.WriteString("Left out as asked: " + strings.Join(slices.Sorted(maps.Keys(ignored)), ", ") + ".\n")
+	}
+	b.WriteString(hostsCaution)
 	_, err := io.WriteString(out, b.String())
 	return err
 }

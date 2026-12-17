@@ -126,6 +126,17 @@ func TestBlockedHostsHaveNothingToInstall(t *testing.T) {
 	}
 }
 
+func TestHostsCanIgnoreAnAdvisory(t *testing.T) {
+	fakeServitor(t, nil)
+	path := hostsFile(t, entry("h-nosensor", "Cargo.lock", ""))
+	var out, errs bytes.Buffer
+	code := run([]string{"hosts", "--ignore", "RUSTSEC-2026-0576", "--file", path}, robigusClient(t), &out, &errs)
+	if code != exitClean || !strings.Contains(out.String(), "No advisories\n  h-nosensor") ||
+		!strings.Contains(out.String(), "Left out as asked: RUSTSEC-2026-0576.\n") {
+		t.Errorf("exit code %d, output:\n%s%s", code, out.String(), errs.String())
+	}
+}
+
 func TestCleanHostsExitWithZero(t *testing.T) {
 	fakeServitor(t, nil)
 	path := hostsFile(t, entry("h-nosensor", "clean.lock", ""))

@@ -108,7 +108,7 @@ Nothing to install yet
   temperature sensor does not count. In each group, hosts with the most vulnerabilities
   come first.
 - Hosts that `hosts.toml` leaves out are listed as not checked. `--file PATH` reads another
-  file.
+  file, and `--ignore ID` works as it does for a single lockfile.
 - Use a Servitor user with the `read_only_manager` role. The command only reads, and signs
   out when it is done. The address must be `https`, except on localhost.
 - It assumes each host runs what its lockfile says. Nothing checks that.

@@ -45,14 +45,7 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	path := flags.String("lockfile", "Cargo.lock", "the Cargo.lock to read")
 	asJSON := flags.Bool("json", false, "print JSON instead of text")
 	flags.BoolVar(&client.Offline, "offline", false, "use only saved downloads, whatever their age")
-	ignored := map[string]bool{}
-	flags.Func("ignore", "leave out an advisory, such as RUSTSEC-2024-0436 (can be repeated)", func(id string) error {
-		if !advisoryID.MatchString(id) {
-			return fmt.Errorf("%q is not a RustSec advisory ID such as RUSTSEC-2024-0436", id)
-		}
-		ignored[id] = true
-		return nil
-	})
+	ignored := ignoreFlag(flags)
 	showVersion := flags.Bool("version", false, "print the version of this tool")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return exitClean
@@ -114,6 +107,19 @@ func pinnedRust(flagValue, lockfilePath string) (rust, from string, err error) {
 
 // advisoryID is the form of the IDs that --ignore accepts.
 var advisoryID = regexp.MustCompile(`^RUSTSEC-[0-9]{4}-[0-9]{4,}$`)
+
+// ignoreFlag adds --ignore to flags and returns the IDs it collects.
+func ignoreFlag(flags *flag.FlagSet) map[string]bool {
+	ignored := map[string]bool{}
+	flags.Func("ignore", "leave out an advisory, such as RUSTSEC-2024-0436 (can be repeated)", func(id string) error {
+		if !advisoryID.MatchString(id) {
+			return fmt.Errorf("%q is not a RustSec advisory ID such as RUSTSEC-2024-0436", id)
+		}
+		ignored[id] = true
+		return nil
+	})
+	return ignored
+}
 
 // explain leaves out the advisories in ignore, and prints a warning to warnings
 // when it has to leave something else out.
