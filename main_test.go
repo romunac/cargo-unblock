@@ -203,6 +203,27 @@ func TestErrorsExitWithOne(t *testing.T) {
 	}
 }
 
+func TestANightlyChannelIsNamed(t *testing.T) {
+	dir := t.TempDir()
+	lockfile, err := os.ReadFile("testdata/robigus/Cargo.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, text := range map[string]string{
+		"Cargo.lock":          string(lockfile),
+		"rust-toolchain.toml": "[toolchain]\nchannel = \"nightly-2026-01-30\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errs bytes.Buffer
+	code := run([]string{"--lockfile", filepath.Join(dir, "Cargo.lock")}, robigusClient(t), &out, &errs)
+	if code != exitError || !strings.Contains(errs.String(), `names "nightly-2026-01-30", not a version number`) {
+		t.Errorf("exit code %d, stderr: %s", code, errs.String())
+	}
+}
+
 func TestVersion(t *testing.T) {
 	var out, errs bytes.Buffer
 	// Needs no lockfile and no network.

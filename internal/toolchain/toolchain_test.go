@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,6 +46,40 @@ func TestDetect(t *testing.T) {
 			rust, pinFile, err := Detect(dir)
 			if rust != test.rust || pinFile != test.pinFile || (err == nil) != (test.rust != "") {
 				t.Errorf("Detect = %q, %q, %v; want %q, %q", rust, pinFile, err, test.rust, test.pinFile)
+			}
+		})
+	}
+}
+
+func TestDetectNamesTheChannel(t *testing.T) {
+	for name, test := range map[string]struct {
+		files   map[string]string
+		channel string // empty when no channel should be named
+	}{
+		"nightly in TOML": {map[string]string{
+			"rust-toolchain.toml": "[toolchain]\nchannel = \"nightly-2026-01-30\"\n"}, "nightly-2026-01-30"},
+		"stable in the old file": {map[string]string{"rust-toolchain": "stable\n"}, "stable"},
+		"no toolchain file":      {map[string]string{"Cargo.toml": "[package]\nname = \"x\"\n"}, ""},
+		"components only":        {map[string]string{"rust-toolchain.toml": "[toolchain]\ncomponents = [\"clippy\"]\n"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for file, text := range test.files {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, _, err := Detect(dir)
+			if !errors.Is(err, ErrNotPinned) {
+				t.Fatalf("Detect error = %v, want one that wraps ErrNotPinned", err)
+			}
+			var named *ChannelError
+			got := ""
+			if errors.As(err, &named) {
+				got = named.Channel
+			}
+			if got != test.channel {
+				t.Errorf("channel named = %q, want %q", got, test.channel)
 			}
 		})
 	}

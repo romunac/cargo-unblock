@@ -17,10 +17,26 @@ import (
 // ErrNotPinned means that no file in the project names a Rust version.
 var ErrNotPinned = errors.New("no pinned Rust version found")
 
+// ChannelError means that a toolchain file names a channel that is not a
+// version, such as "nightly-2026-01-30", and no other file names a version.
+// It wraps ErrNotPinned.
+type ChannelError struct {
+	File, Channel string
+}
+
+func (e *ChannelError) Error() string {
+	return fmt.Sprintf("%s names %q, which is not a version number", e.File, e.Channel)
+}
+
+func (e *ChannelError) Unwrap() error { return ErrNotPinned }
+
 // Detect reads the Rust version from the files in dir, and says which file it
 // came from. A toolchain file counts before rust-version in Cargo.toml, unless it
-// names a moving channel such as "stable".
+// names a moving channel such as "stable". When nothing names a version, the
+// error is a *ChannelError if a toolchain file names a channel, and ErrNotPinned
+// otherwise.
 func Detect(dir string) (rust, file string, err error) {
+	var named *ChannelError // the first channel that is not a version
 	for _, source := range []struct {
 		file string
 		read func(string) (string, error)
@@ -39,9 +55,16 @@ func Detect(dir string) (rust, file string, err error) {
 		if err != nil {
 			return "", "", fmt.Errorf("read %s: %w", source.file, err)
 		}
-		if _, err := cargover.RustNumber(rust); err == nil {
-			return rust, source.file, nil
+		version, _, _ := strings.Cut(rust, "-") // drop a host such as -x86_64-unknown-linux-gnu
+		if _, err := cargover.RustNumber(version); err == nil {
+			return version, source.file, nil
 		}
+		if named == nil && rust != "" && source.file != "Cargo.toml" {
+			named = &ChannelError{File: source.file, Channel: rust}
+		}
+	}
+	if named != nil {
+		return "", "", named
 	}
 	return "", "", ErrNotPinned
 }
@@ -60,8 +83,7 @@ func channel(text string) (string, error) {
 		}
 		name = config.Toolchain.Channel
 	}
-	version, _, _ := strings.Cut(name, "-") // drop a host such as -x86_64-unknown-linux-gnu
-	return version, nil
+	return name, nil
 }
 
 func rustVersion(text string) (string, error) {
