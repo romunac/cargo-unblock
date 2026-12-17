@@ -242,6 +242,41 @@ func TestIgnoredAdvisoriesAreLeftOutAndListed(t *testing.T) {
 	}
 }
 
+func TestCargoAuditIgnoresAreUsed(t *testing.T) {
+	path := project(t, "testdata/robigus/Cargo.lock", nil)
+	dir := filepath.Join(filepath.Dir(path), ".cargo")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	audit := "[advisories]\nignore = [\"RUSTSEC-2026-0576\", \"GHSA-aaaa-bbbb-cccc\"]\n[output]\nquiet = true\n"
+	if err := os.WriteFile(filepath.Join(dir, "audit.toml"), []byte(audit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	code := run([]string{"--rust", "1.93.1", "--lockfile", path}, robigusClient(t), &out, &errs)
+	if code != exitClean || !strings.Contains(out.String(), "Left out as .cargo/audit.toml asks: RUSTSEC-2026-0576.\n") {
+		t.Errorf("exit code %d, output:\n%s%s", code, out.String(), errs.String())
+	}
+	if !strings.Contains(errs.String(), `"GHSA-aaaa-bbbb-cccc", which is not a RustSec advisory ID`) {
+		t.Errorf("no warning about the GHSA entry: %s", errs.String())
+	}
+
+	// An ID given both ways is listed once, as asked on the command line.
+	out.Reset()
+	run([]string{"--rust", "1.93.1", "--ignore", "RUSTSEC-2026-0576", "--lockfile", path}, robigusClient(t), &out, &errs)
+	if strings.Contains(out.String(), "audit.toml asks") || !strings.Contains(out.String(), "Left out as asked: RUSTSEC-2026-0576.\n") {
+		t.Errorf("output:\n%s", out.String())
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "audit.toml"), []byte("[advisories\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errs.Reset()
+	if code := run([]string{"--rust", "1.93.1", "--lockfile", path}, robigusClient(t), &out, &errs); code != exitError || !strings.Contains(errs.String(), "audit.toml") {
+		t.Errorf("a broken audit.toml: exit code %d, stderr: %s", code, errs.String())
+	}
+}
+
 func TestOfflineNeedsASavedCopy(t *testing.T) {
 	client := robigusClient(t)
 	client.CacheDir = t.TempDir()

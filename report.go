@@ -25,7 +25,8 @@ type result struct {
 	Rust                 string          `json:"rust"`
 	RustFrom             string          `json:"rust_from"` // "--rust" or the file it was read from
 	AdvisoriesDownloaded time.Time       `json:"advisories_downloaded"`
-	Ignored              []string        `json:"ignored,omitempty"` // advisory IDs left out with --ignore
+	Ignored              []string        `json:"ignored,omitempty"`               // advisory IDs left out with --ignore
+	IgnoredByAuditToml   []string        `json:"ignored_by_audit_toml,omitempty"` // left out by .cargo/audit.toml, and not in Ignored
 	Findings             []store.Finding `json:"findings"`
 	// A release already in the lockfile that declares a newer Rust than the pinned
 	// one, so the pin may be too old. Only crates on a vulnerable chain are checked.
@@ -51,6 +52,9 @@ func writeReport(out io.Writer, r result) error {
 		r.Rust, r.RustFrom, r.AdvisoriesDownloaded.Format("2006-01-02 15:04 UTC"))
 	if len(r.Ignored) > 0 {
 		source += "Left out as asked: " + strings.Join(r.Ignored, ", ") + ".\n"
+	}
+	if len(r.IgnoredByAuditToml) > 0 {
+		source += "Left out as .cargo/audit.toml asks: " + strings.Join(r.IgnoredByAuditToml, ", ") + ".\n"
 	}
 	if len(r.Findings) == 0 {
 		_, err := io.WriteString(out, "No RustSec advisory affects the crates.io packages in this lockfile.\n"+source)
