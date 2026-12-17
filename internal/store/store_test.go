@@ -508,3 +508,26 @@ func TestARequirementMetOffTheChainStays(t *testing.T) {
 	}
 	t.Fatalf("no finding for low through top in %+v", findings)
 }
+
+// As with ttf-parser in lapce: the version off the chain is affected too, so
+// keeping it is no fix.
+func TestAnAffectedVersionOffTheChainIsNoFix(t *testing.T) {
+	findings := world{
+		lock: []string{
+			"local app 0.1.0: top other", "top 1.0.0: mid", "mid 1.0.0: low@1.0.0", "other 1.0.0: low@2.0.0",
+			"low 1.0.0", "low 2.0.0",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "")},
+		releases: []string{
+			"top 1.0.0 1.60: mid=^1", "mid 1.0.0 1.60: low=^1", "mid 1.1.0 1.60: low=^2", "other 1.0.0 1.60: low=^2",
+			"low 1.0.0 1.60", "low 2.0.0 1.60",
+		},
+	}.explain(t, "1.80")
+	for _, f := range findings {
+		if f.Vulnerable.Version == "1.0.0" {
+			check(t, "verdict", f.Verdict, NoFix)
+			return
+		}
+	}
+	t.Fatalf("no finding for low 1.0.0 in %+v", findings)
+}
