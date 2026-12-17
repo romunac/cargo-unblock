@@ -10,8 +10,16 @@ usable AS (
   SELECT r.*, EXISTS (SELECT 1 FROM package p WHERE p.name = r.crate AND p.version = r.version) AS locked
   FROM release r
   WHERE r.crate = :crate
-    -- Nothing moves backwards unless asked. Older lines count if one is locked too.
-    AND (:allow_older OR r.sort_key >= (SELECT MIN(p.sort_key) FROM package p WHERE p.name = r.crate))
+    -- Nothing moves backwards unless asked. Older lines count if one is locked too,
+    -- but never a release below a locked one of its own compatible line.
+    AND (:allow_older OR (
+      r.sort_key >= (SELECT MIN(p.sort_key) FROM package p WHERE p.name = r.crate)
+      AND NOT EXISTS (
+        SELECT 1 FROM package p
+        WHERE p.name = r.crate AND p.from_crates_io = 1 AND p.sort_key > r.sort_key
+          AND req_matches('^' || r.version, p.version)
+      )
+    ))
     AND NOT EXISTS (
       SELECT 1
       FROM affected_range a
