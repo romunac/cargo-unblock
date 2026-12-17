@@ -89,6 +89,12 @@ func (s *Store) Explain(rust string) ([]Finding, error) {
 		if err := requireReleases(tx); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`DELETE FROM active_dependency`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(query("active_dependencies")); err != nil {
+			return fmt.Errorf("find the dependencies in use: %w", err)
+		}
 		hits, err := readHits(tx)
 		if err != nil {
 			return fmt.Errorf("find affected packages: %w", err)

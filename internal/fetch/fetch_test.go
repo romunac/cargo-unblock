@@ -45,6 +45,7 @@ func TestReleases(t *testing.T) {
 		`{"name":"top-crate","vers":"1.0.0","deps":[` +
 			`{"name":"low","req":"^1","kind":"normal"},` +
 			`{"name":"renamed","package":"real","req":"^2","kind":"build"},` +
+			`{"name":"low_05","package":"low","req":"^0.5","kind":"normal","optional":true},` +
 			`{"name":"low","req":"^9","kind":"dev"},` +
 			`{"name":"unrelated","req":"^3","kind":"normal"}],"yanked":false,"rust_version":"1.60"}` + "\n" +
 			`{"name":"top-crate","vers":"1.1.0","deps":[],"yanked":true,"rust_version":"not-a-version"}` + "\n")})
@@ -53,7 +54,11 @@ func TestReleases(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]store.Release{"top-crate": {
-		{Version: "1.0.0", RustVersion: "1.60", Dependencies: []store.Requirement{{Crate: "low", Req: "^1"}, {Crate: "real", Req: "^2"}}},
+		{Version: "1.0.0", RustVersion: "1.60", Dependencies: []store.Requirement{
+			{Crate: "low", Req: "^1", Key: "low"},
+			{Crate: "real", Req: "^2", Key: "renamed"},
+			{Crate: "low", Req: "^0.5", Key: "low_05", Optional: true},
+		}},
 		{Version: "1.1.0", Yanked: true},
 	}}
 	if !reflect.DeepEqual(got, want) {

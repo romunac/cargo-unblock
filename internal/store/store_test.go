@@ -11,7 +11,9 @@ import (
 // world is a small lockfile, advisory and registry. Each package is
 // "name version: dep dep"; a "local" prefix marks a workspace member. Each
 // release is "name version rust: dep=req dep=req", with "-" for no declared Rust
-// version and a "yanked" prefix for yanked ones.
+// version and a "yanked" prefix for yanked ones. A dependency written
+// "?key:dep=req" is optional and renamed to key in Cargo.toml; both parts are
+// optional.
 type world struct {
 	lock       []string
 	advisories []Advisory
@@ -70,8 +72,13 @@ func (w world) explain(t *testing.T, rust string) []Finding {
 		f := strings.Fields(head)
 		r := Release{Version: f[1], RustVersion: strings.TrimPrefix(f[2], "-"), Yanked: yanked}
 		for _, dep := range strings.Fields(deps) {
+			dep, optional := strings.CutPrefix(dep, "?")
 			name, req, _ := strings.Cut(dep, "=")
-			r.Dependencies = append(r.Dependencies, Requirement{Crate: name, Req: req})
+			key, crate, renamed := strings.Cut(name, ":")
+			if !renamed {
+				crate = key
+			}
+			r.Dependencies = append(r.Dependencies, Requirement{Crate: crate, Req: req, Key: key, Optional: optional})
 		}
 		crates[f[0]] = append(crates[f[0]], r)
 	}
@@ -575,4 +582,35 @@ func TestExplainFailsWithoutReleaseData(t *testing.T) {
 	if _, err := s.Explain("1.70"); err == nil {
 		t.Error("Explain succeeded with no release data, want an error instead of a false NO FIX")
 	}
+}
+
+// As combine 4.6 does with bytes: an optional dependency on an older major
+// version that no feature turns on, so the lockfile does not have it.
+func TestAnOptionalDependencyThatIsOffIsNotRequired(t *testing.T) {
+	f := world{
+		lock:       []string{"local app 0.1.0: top", "top 1.0.0: mid", "mid 4.6.7: low", "low 1.10.1"},
+		advisories: []Advisory{vulnerable("low", "1.2.1", "1.11.1")},
+		releases: []string{
+			"top 1.0.0 1.60: mid=^4", "mid 4.6.7 -: ?low=^1 ?low_05:low=^0.5",
+			"low 0.5.6 -", "low 1.10.1 1.39", "low 1.11.1 1.39",
+		},
+	}.explainOne(t, "1.80")
+	check(t, "verdict", f.Verdict, Update)
+	check(t, "changes", f.Changes, []Change{{"low", "1.10.1", "1.11.1"}})
+	check(t, "older", f.Older, []Change(nil))
+}
+
+func TestAnOptionalDependencyThatIsOnIsRequired(t *testing.T) {
+	// mid 2.0.0 drops low, but low 1 is turned on in mid 1.0.0 and has no fix.
+	f := world{
+		lock:       []string{"local app 0.1.0: top", "top 1.0.0: mid", "mid 1.0.0: low", "low 1.0.0"},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "")},
+		releases: []string{
+			"top 1.0.0 1.60: mid=^1", "top 1.1.0 1.60: mid=^2",
+			"mid 1.0.0 1.60: ?low=^1", "mid 1.0.1 1.60: ?low=^1", "mid 2.0.0 1.60",
+			"low 1.0.0 1.60",
+		},
+	}.explainOne(t, "1.80")
+	check(t, "verdict", f.Verdict, Update)
+	check(t, "changes", f.Changes, []Change{{"top", "1.0.0", "1.1.0"}, {"mid", "1.0.0", "2.0.0"}})
 }
