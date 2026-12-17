@@ -76,8 +76,9 @@ Some answers have extra lines:
   never offered.
 - `check`: a release declares no Rust version, so it may not build on your compiler. Or a
   release asks for a crate off the chain at a version you have not locked, so Cargo moves
-  that crate too. Nothing checked whether that move fits your compiler, or whether your
-  other crates allow it; when one does not, Cargo refuses the update.
+  that crate too. Then the line says whether your other crates make Cargo refuse the
+  update, which crate to move first, or which release to pin because Cargo would pick one
+  that needs a newer Rust. A move that needs none of that gets no line.
 - `tierwatch`: how that release really built on your compiler, or the closest older one
   tested, from [TierWatch](https://romunac.github.io/tierwatch/). It covers 50 `no_std`
   crates and never changes the verdict.
