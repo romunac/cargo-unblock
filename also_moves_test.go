@@ -63,7 +63,7 @@ func TestGoingBackSaysWhatItAdds(t *testing.T) {
 	}
 	want := "  older     going back avoids it on Rust 1.70, but loses newer fixes: getrandom 0.3.4 -> 0.3.3\n" +
 		"  check     getrandom 0.3.3 needs wasi ^0.14.0: Cargo picks 0.14.7, which declares Rust 1.82.0, so pin an older one:\n" +
-		"            cargo update wasi@0.14.7 --precise 0.14.2\n"
+		"            cargo update wasi@0.14 --precise 0.14.2\n"
 	if got := answer(f, "1.70"); !strings.Contains(got, want) {
 		t.Errorf("got:\n%s\nwant lines:\n%s", got, want)
 	}
@@ -76,7 +76,7 @@ func TestOnePinPerCrate(t *testing.T) {
 	}
 	var b strings.Builder
 	movesLines(func(label, text string) { writeLine(&b, label, text) }, []store.ForcedMove{pin("reqwest"), pin("hyper-tls")}, "1.75")
-	if got := strings.Count(b.String(), "cargo update native-tls@0.2.18 --precise 0.2.13"); got != 1 {
+	if got := strings.Count(b.String(), "cargo update native-tls@0.2 --precise 0.2.13"); got != 1 {
 		t.Errorf("the pin shows %d times, want once:\n%s", got, b.String())
 	}
 }
