@@ -67,7 +67,7 @@ type ForcedMove struct {
 	ClashReq  string  `json:"clash_with_req,omitempty"` // that requirement
 	MoveFirst *Change `json:"move_first,omitempty"`     // a version that crates staying keep locked, to move before the fix
 
-	followed bool // FollowNewCrates has added what it asks for
+	followed bool // FollowMoves has added what it asks for
 }
 
 // Finding is the answer for one vulnerable package and one direct dependency.

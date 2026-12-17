@@ -240,10 +240,11 @@ func sameLine(version string, releases []forcedRelease) bool {
 	return false
 }
 
-// FollowNewCrates adds what each crate that a fix adds asks for in turn, from
-// the release Cargo ends up with, as defmt 0.3.100 asks for defmt ^1. It says
-// whether it added any, so that their releases can be loaded and checked.
-func (s *Store) FollowNewCrates(findings []Finding) (bool, error) {
+// FollowMoves adds what each release that Cargo moves to or adds asks for in
+// turn, as defmt 0.3.100 asks for defmt ^1, and wasi 0.14.4 for a wit-bindgen
+// that no locked version meets. It says whether it added any, so that their
+// releases can be loaded and checked.
+func (s *Store) FollowMoves(findings []Finding) (bool, error) {
 	added := false
 	for i := range findings {
 		f := &findings[i]
@@ -251,7 +252,7 @@ func (s *Store) FollowNewCrates(findings []Finding) (bool, error) {
 			changes []Change
 			moves   *[]ForcedMove
 		}{{f.Changes, &f.AlsoMoves}, {f.Older, &f.OlderAlsoMoves}} {
-			more, err := s.followNewCrates(list.changes, list.moves)
+			more, err := s.followMoves(list.changes, list.moves)
 			if err != nil {
 				return false, err
 			}
@@ -261,7 +262,7 @@ func (s *Store) FollowNewCrates(findings []Finding) (bool, error) {
 	return added, nil
 }
 
-func (s *Store) followNewCrates(changes []Change, moves *[]ForcedMove) (bool, error) {
+func (s *Store) followMoves(changes []Change, moves *[]ForcedMove) (bool, error) {
 	added := false
 	known := map[[2]string]bool{}
 	for _, c := range changes {
@@ -272,13 +273,15 @@ func (s *Store) followNewCrates(changes []Change, moves *[]ForcedMove) (bool, er
 	}
 	for j := 0; j < len(*moves); j++ {
 		m := (*moves)[j]
-		if !m.New || !m.Checked || m.ClashWith != nil || m.followed {
+		if !m.Checked || m.ClashWith != nil || m.followed {
 			continue
 		}
 		(*moves)[j].followed = true
 		by := Crate{Name: m.Crate, Version: m.Picks}
 		if m.Fits != "" {
 			by.Version = m.Fits // the release the pin leaves
+		} else if m.MoveFirst != nil {
+			by.Version = m.MoveFirst.To
 		}
 		forced, err := collect(s.db, query("forced_moves"), func(rows *sql.Rows) (next ForcedMove, err error) {
 			next.By = by
