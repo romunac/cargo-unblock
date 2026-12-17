@@ -50,6 +50,14 @@ type BuildNote struct {
 	Targets int    `json:"targets_tried"`
 }
 
+// ForcedMove is a crate off the chain that a release to move to asks for at a
+// version no locked one meets, so Cargo has to move it too.
+type ForcedMove struct {
+	By    Crate  `json:"by"`
+	Crate string `json:"crate"`
+	Req   string `json:"req"`
+}
+
 // Finding is the answer for one vulnerable package and one direct dependency.
 type Finding struct {
 	Advisories []AdvisoryHit `json:"advisories"` // all solved by the same answer
@@ -65,6 +73,7 @@ type Finding struct {
 	Older      []Change      `json:"older,omitempty"`      // Blocked and NoFix: moving back to these also avoids it
 	Undeclared []Crate       `json:"undeclared,omitempty"` // releases to move to that declare no Rust version
 	Builds     []BuildNote   `json:"builds,omitempty"`     // for BlockedBy and Undeclared, where TierWatch has results
+	AlsoMoves  []ForcedMove  `json:"also_moves,omitempty"` // Update and Edit: crates off the chain that move too, unchecked
 }
 
 // hit is a locked package with the advisories that share a fixed version.
@@ -339,6 +348,34 @@ func addSteps(tx *sql.Tx, f *Finding, candidate int64, needsRust int) error {
 		}
 		if f.Verdict == Blocked && f.NeedsRust == "" && s.rustNumber == needsRust {
 			f.NeedsRust, f.BlockedBy = s.rust, &s.crate
+		}
+	}
+	if f.Verdict == Update || f.Verdict == Edit {
+		return addForcedMoves(tx, f)
+	}
+	return nil
+}
+
+// addForcedMoves lists what the releases to move to need from crates that are
+// not moving with them, at versions that no locked one meets.
+func addForcedMoves(tx *sql.Tx, f *Finding) error {
+	moving := map[string]bool{}
+	for _, c := range f.Changes {
+		moving[c.Crate] = true
+	}
+	for _, c := range f.Changes {
+		by := Crate{Name: c.Crate, Version: c.To}
+		forced, err := collect(tx, query("forced_moves"), func(rows *sql.Rows) (m ForcedMove, err error) {
+			m.By = by
+			return m, rows.Scan(&m.Crate, &m.Req)
+		}, sql.Named("crate", by.Name), sql.Named("version", by.Version))
+		if err != nil {
+			return fmt.Errorf("find what %s %s moves: %w", by.Name, by.Version, err)
+		}
+		for _, m := range forced {
+			if !moving[m.Crate] {
+				f.AlsoMoves = append(f.AlsoMoves, m)
+			}
 		}
 	}
 	return nil

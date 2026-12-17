@@ -140,6 +140,10 @@ func answer(f store.Finding, rust string) string {
 	for _, c := range f.Undeclared {
 		line("check", name(c)+" declares no Rust version, so it may not build on "+rust)
 	}
+	for _, m := range f.AlsoMoves {
+		line("check", fmt.Sprintf("%s needs %s %s, which no locked %s meets, so Cargo moves it too, unchecked",
+			name(m.By), m.Crate, m.Req, m.Crate))
+	}
 	for _, n := range f.Builds {
 		line("tierwatch", fmt.Sprintf("%s built on Rust %s for %d of %d targets", name(n.Crate), n.Rust, n.Passed, n.Targets))
 	}
