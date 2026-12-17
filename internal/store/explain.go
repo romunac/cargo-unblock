@@ -349,33 +349,95 @@ func addOlderOption(tx *sql.Tx, f *Finding, directID int64, rust int) error {
 	if err != nil {
 		return err
 	}
+	edits, ok, err := olderNeeds(tx, steps)
+	if err != nil || !ok {
+		return err
+	}
+	f.OlderEdit = edits
 	for _, s := range steps {
 		f.Older = append(f.Older, s.change())
 		if s.rust == "" && !slices.Contains(f.Undeclared, s.crate) {
 			f.Undeclared = append(f.Undeclared, s.crate)
 		}
 	}
+	return nil
+}
 
-	// A workspace member's Cargo.toml may ask for at least the locked version, and
-	// Cargo.lock does not say. Going back below it would need an edit there.
-	for _, c := range f.Older {
-		var asked bool
-		err := tx.QueryRow(`
-			SELECT EXISTS (
-			  SELECT 1
-			  FROM package child
-			  JOIN dependency d ON d.child_id = child.id
-			  JOIN package member ON member.id = d.parent_id AND member.from_crates_io = 0
-			  WHERE child.name = ? AND child.version = ?
-			)`, c.Crate, c.From).Scan(&asked)
+// olderNeeds says which of the crates going back needs an edit to a workspace
+// member's Cargo.toml, and whether a crate that stays rules going back out.
+func olderNeeds(tx *sql.Tx, steps []step) (edits []string, ok bool, err error) {
+	older := make([]Change, len(steps))
+	for i, s := range steps {
+		older[i] = s.change()
+	}
+	for _, c := range older {
+		users, err := lockedUsers(tx, c)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
-		if asked {
-			f.OlderEdit = append(f.OlderEdit, c.Crate)
+		for _, u := range users {
+			switch {
+			case slices.ContainsFunc(older, func(o Change) bool { return o.Crate == u.name }):
+				// it moves back too, with a requirement of its own
+			case !u.fromCratesIO:
+				// A workspace member's Cargo.toml may ask for at least the locked
+				// version, and Cargo.lock does not say. Going back below it would
+				// need an edit there.
+				if !slices.Contains(edits, c.Crate) {
+					edits = append(edits, c.Crate)
+				}
+			default:
+				// A crate that stays may ask for at least the locked version too, as
+				// geo does of geo-types in qdrant. Then Cargo refuses to go back.
+				if ok, err := allowsOlder(tx, u, c); err != nil || !ok {
+					return nil, false, err
+				}
+			}
 		}
 	}
-	return nil
+	return edits, true, nil
+}
+
+type lockedUser struct {
+	name, version string
+	fromCratesIO  bool
+}
+
+// lockedUsers lists the locked packages that depend on the version a change
+// moves away from.
+func lockedUsers(tx *sql.Tx, c Change) ([]lockedUser, error) {
+	return collect(tx, `
+		SELECT parent.name, parent.version, parent.from_crates_io
+		FROM package child
+		JOIN dependency d ON d.child_id = child.id
+		JOIN package parent ON parent.id = d.parent_id
+		WHERE child.name = ? AND child.version = ?`, func(rows *sql.Rows) (u lockedUser, err error) {
+		return u, rows.Scan(&u.name, &u.version, &u.fromCratesIO)
+	}, c.Crate, c.From)
+}
+
+// allowsOlder says whether a locked crates.io package that stays accepts the
+// release a change moves back to. When its releases are not known, it says yes.
+func allowsOlder(tx *sql.Tx, u lockedUser, c Change) (bool, error) {
+	reqs, err := collect(tx, `
+		SELECT d.req
+		FROM release r JOIN release_dependency d ON d.release_id = r.id
+		WHERE r.crate = ? AND r.version = ? AND d.crate = ?`, func(rows *sql.Rows) (req string, err error) {
+		return req, rows.Scan(&req)
+	}, u.name, u.version, c.Crate)
+	if err != nil {
+		return false, err
+	}
+	for _, req := range reqs {
+		inUse, err := cargover.Matches(req, c.From)
+		if err != nil || !inUse {
+			continue // another of its requirements, such as one for another target
+		}
+		if ok, err := cargover.Matches(req, c.To); err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func addBuilds(tx *sql.Tx, f *Finding, rust int) error {
