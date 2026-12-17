@@ -273,8 +273,9 @@ func (s *Store) followMoves(changes []Change, moves *[]ForcedMove) (bool, error)
 	}
 	for j := 0; j < len(*moves); j++ {
 		m := (*moves)[j]
-		if !m.Checked || m.ClashWith != nil || m.followed {
-			continue
+		noFit := m.NeedsRust != "" && m.Fits == ""
+		if !m.Checked || m.ClashWith != nil || noFit || m.followed {
+			continue // a release that cannot be used asks for nothing worth checking
 		}
 		(*moves)[j].followed = true
 		by := Crate{Name: m.Crate, Version: m.Picks}
