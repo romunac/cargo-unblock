@@ -55,8 +55,9 @@ crates.io index. It never changes your project, and it does not need Rust itself
 | `--json` | Print JSON for other programs. `format` is 1 and changes if a field's meaning does |
 | `--version` | Print the version of this tool |
 
-Downloads are saved in your user cache folder and used again for 24 hours. Every report
-says when its advisories were downloaded.
+Downloads are saved in your user cache folder and used again for 24 hours. If a download
+fails, an older saved copy is used instead, with a warning. Every report says when its
+advisories were downloaded.
 
 | Verdict | Meaning |
 | --- | --- |

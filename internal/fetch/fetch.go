@@ -40,8 +40,21 @@ type Client struct {
 	AdvisoriesURL string
 	IndexURL      string
 	BuildsURL     string
-	CacheDir      string // empty to keep no downloads
-	Offline       bool   // use saved downloads of any age and never the network
+	CacheDir      string    // empty to keep no downloads
+	Offline       bool      // use saved downloads of any age and never the network
+	Warnings      io.Writer // where to say that an old saved copy stood in for a download; nil for nowhere
+}
+
+// warnings serialises warnings, which Releases can print from several goroutines.
+var warnings sync.Mutex
+
+func (c Client) warn(format string, args ...any) {
+	if c.Warnings == nil {
+		return
+	}
+	warnings.Lock()
+	defer warnings.Unlock()
+	fmt.Fprintf(c.Warnings, "cargo unblock: "+format+"\n", args...)
 }
 
 // NewClient returns a Client for the public services. It saves downloads in the
@@ -63,11 +76,18 @@ func (c Client) cachePath(url string) string {
 
 // get passes the content at url to parse, from the cache if the saved copy is
 // recent enough, and returns when it was downloaded. Content that parse rejects
-// is never saved, and a saved copy that it rejects is downloaded again.
+// is never saved, and a saved copy that it rejects is downloaded again. When the
+// download fails, an older saved copy is used instead, with a warning, so that a
+// network outage does not stop a run that has worked before.
 func (c Client) get(ctx context.Context, url string, parse func([]byte) error) (time.Time, error) {
+	var old time.Time // when a saved copy too old to use first was downloaded
 	if c.CacheDir != "" {
 		info, err := os.Stat(c.cachePath(url))
-		if err == nil && (c.Offline || time.Since(info.ModTime()) < cacheLifetime) {
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return time.Time{}, err
+		case c.Offline || time.Since(info.ModTime()) < cacheLifetime:
 			body, err := os.ReadFile(c.cachePath(url))
 			if err == nil {
 				err = parse(body)
@@ -75,8 +95,8 @@ func (c Client) get(ctx context.Context, url string, parse func([]byte) error) (
 			if err == nil || c.Offline {
 				return info.ModTime(), err
 			}
-		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return time.Time{}, err
+		default:
+			old = info.ModTime()
 		}
 	}
 	if c.Offline {
@@ -84,6 +104,13 @@ func (c Client) get(ctx context.Context, url string, parse func([]byte) error) (
 	}
 	body, err := c.download(ctx, url)
 	if err != nil {
+		if !old.IsZero() && ctx.Err() == nil {
+			if saved, readErr := os.ReadFile(c.cachePath(url)); readErr == nil && parse(saved) == nil {
+				c.warn("using the copy of %s saved %s, because the download failed: %v",
+					url, old.UTC().Format("2006-01-02 15:04 UTC"), err)
+				return old, nil
+			}
+		}
 		return time.Time{}, err
 	}
 	if err := parse(body); err != nil {
