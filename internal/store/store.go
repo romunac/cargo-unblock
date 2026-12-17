@@ -98,8 +98,10 @@ type Release struct {
 
 // Requirement is a release's dependency on another crate.
 type Requirement struct {
-	Crate string
-	Req   string
+	Crate    string
+	Req      string
+	Key      string // the name in Cargo.toml, which differs from Crate when renamed; empty means Crate
+	Optional bool   // used only when a feature turns it on
 }
 
 // inTransaction runs work and keeps its changes only if it succeeds.
@@ -199,7 +201,12 @@ func (s *Store) AddReleases(crate string, releases []Release) error {
 				return err
 			}
 			for _, d := range r.Dependencies {
-				if _, err := tx.Exec(`INSERT OR IGNORE INTO release_dependency (release_id, crate, req) VALUES (?, ?, ?)`, id, d.Crate, d.Req); err != nil {
+				key := d.Key
+				if key == "" {
+					key = d.Crate
+				}
+				if _, err := tx.Exec(`INSERT OR IGNORE INTO release_dependency (release_id, key, crate, req, optional) VALUES (?, ?, ?, ?, ?)`,
+					id, key, d.Crate, d.Req, d.Optional); err != nil {
 					return fmt.Errorf("store dependencies of %s %s: %w", crate, r.Version, err)
 				}
 			}

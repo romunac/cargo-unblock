@@ -118,8 +118,10 @@ Nothing to install yet
   so another new dependency could need a newer one. Confirm with `cargo check`.
 - **It relies on declared versions.** A wrong or missing `rust-version` can make the answer
   wrong.
-- **Optional and platform-only dependencies count as used.** `Cargo.lock` lists them
-  whether or not you compile them, so some findings may not affect your build.
+- **Platform-only dependencies count as used.** `Cargo.lock` lists them whether or not
+  you compile them, so some findings may not affect your build. An optional dependency
+  of a newer release counts when the locked release has it turned on, as the lockfile
+  shows.
 - **Only crates.io packages are checked.** Git and path dependencies end a chain.
 
 ## How it works

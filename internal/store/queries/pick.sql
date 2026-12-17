@@ -5,9 +5,8 @@
 INSERT INTO pick (package_id, crate, req, candidate_id)
 WITH wanted AS (
   SELECT DISTINCT d.crate, d.req
-  FROM release r
-  JOIN release_dependency d ON d.release_id = r.id
-  WHERE r.crate = :crate
+  FROM active_dependency d
+  WHERE d.package_id = :package
     AND d.crate IN (SELECT p.name FROM chain c JOIN package p ON p.id = c.package_id WHERE c.done = 1)
 ),
 ranked AS (

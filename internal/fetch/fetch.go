@@ -315,10 +315,11 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 			Yanked       bool   `json:"yanked"`
 			RustVersion  string `json:"rust_version"`
 			Dependencies []struct {
-				Name    string `json:"name"`
-				Package string `json:"package"` // the real name of a renamed dependency
-				Req     string `json:"req"`
-				Kind    string `json:"kind"`
+				Name     string `json:"name"`
+				Package  string `json:"package"` // the real name of a renamed dependency
+				Req      string `json:"req"`
+				Kind     string `json:"kind"`
+				Optional bool   `json:"optional"`
 			} `json:"deps"`
 		}
 		if err := decoder.Decode(&entry); errors.Is(err, io.EOF) {
@@ -336,7 +337,9 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 				name = d.Package
 			}
 			if d.Kind != "dev" && keep[name] {
-				release.Dependencies = append(release.Dependencies, store.Requirement{Crate: name, Req: d.Req})
+				release.Dependencies = append(release.Dependencies, store.Requirement{
+					Crate: name, Req: d.Req, Key: d.Name, Optional: d.Optional,
+				})
 			}
 		}
 		releases = append(releases, release)

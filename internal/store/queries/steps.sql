@@ -8,7 +8,7 @@ WITH RECURSIVE tree (id, depth) AS (
   SELECT pick.candidate_id, tree.depth + 1
   FROM tree
   JOIN candidate c ON c.id = tree.id
-  JOIN release_dependency d ON d.release_id = c.release_id
+  JOIN active_dependency d ON d.package_id = c.package_id AND d.release_id = c.release_id
   JOIN pick ON pick.package_id = c.package_id AND pick.crate = d.crate AND pick.req = d.req
 )
 SELECT r.crate, r.version, COALESCE(r.rust_version, ''), COALESCE(r.rust_number, 0),

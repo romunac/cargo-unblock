@@ -51,9 +51,22 @@ CREATE TABLE release (
 
 CREATE TABLE release_dependency (
   release_id INTEGER NOT NULL REFERENCES release (id),
+  key        TEXT NOT NULL,  -- the name in Cargo.toml; differs from crate when renamed
   crate      TEXT NOT NULL,
   req        TEXT NOT NULL,
-  PRIMARY KEY (release_id, crate, req)
+  optional   INTEGER NOT NULL CHECK (optional IN (0, 1)),
+  PRIMARY KEY (release_id, key, crate, req, optional)
+) STRICT, WITHOUT ROWID;
+
+-- The requirements of each release that would apply to one locked package. An
+-- optional dependency applies when the locked release has it turned on, as the
+-- lockfile shows: Cargo leaves out optional dependencies that no feature enables.
+CREATE TABLE active_dependency (
+  package_id INTEGER NOT NULL REFERENCES package (id),
+  release_id INTEGER NOT NULL REFERENCES release (id),
+  crate      TEXT NOT NULL,
+  req        TEXT NOT NULL,
+  PRIMARY KEY (package_id, release_id, crate, req)
 ) STRICT, WITHOUT ROWID;
 
 -- What TierWatch saw when it built a crate on a real compiler.

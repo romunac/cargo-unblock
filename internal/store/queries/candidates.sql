@@ -37,7 +37,7 @@ SELECT :package, u.id, u.crate, u.version, u.sort_key,
        MAX(CASE WHEN u.locked THEN 0 ELSE COALESCE(u.rust_number, 0) END, COALESCE(MAX(c.needs_rust), 0)),
        MAX(u.rust_number IS NULL AND NOT u.locked, COALESCE(MAX(c.undeclared), 0))
 FROM usable u
-LEFT JOIN release_dependency d ON d.release_id = u.id AND d.crate IN (SELECT name FROM done_crate)
+LEFT JOIN active_dependency d ON d.package_id = :package AND d.release_id = u.id AND d.crate IN (SELECT name FROM done_crate)
 LEFT JOIN pick ON pick.package_id = :package AND pick.crate = d.crate AND pick.req = d.req
 LEFT JOIN candidate c ON c.id = pick.candidate_id
 WHERE u.locked OR (u.yanked = 0 AND u.prerelease = 0)
