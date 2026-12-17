@@ -260,6 +260,26 @@ func TestAnUnfixableAdvisoryDoesNotHideAFixableOne(t *testing.T) {
 	check(t, "verdicts", []Verdict{findings[0].Verdict, findings[1].Verdict}, []Verdict{Update, NoFix})
 }
 
+// As tempfile in zed: it accepts getrandom ">=0.3.0, <0.5", and getrandom 0.3.4
+// is locked too. Moving getrandom 0.4.1 back to 0.3.4 avoids the advisory, but it
+// is a downgrade, so it must not hide that the fix needs a newer compiler.
+func TestAWideRequirementDoesNotMoveBack(t *testing.T) {
+	f := world{
+		lock: []string{
+			"local app 0.1.0: top other", "top 1.0.0: mid@0.4.1", "other 1.0.0: mid@0.3.4",
+			"mid 0.3.4", "mid 0.4.1: low", "low 1.0.0",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
+		releases: []string{
+			"top 1.0.0 1.60: mid=>=0.3.0,<0.5", "other 1.0.0 1.60: mid=^0.3",
+			"mid 0.3.4 1.60", "mid 0.4.1 1.60: low=^1",
+			"low 1.0.0 1.60", "low 1.0.1 1.90",
+		},
+	}.explainOne(t, "1.80")
+	check(t, "verdict", f.Verdict, Blocked)
+	check(t, "changes", f.Changes, []Change{{"low", "1.0.0", "1.0.1"}})
+}
+
 func TestYankedAndPrereleaseVersionsAreNotSuggested(t *testing.T) {
 	f := world{
 		lock:       []string{"local app 0.1.0: low", "low 1.0.0"},
@@ -335,26 +355,6 @@ func TestAReleaseReachedTwiceMovesOnce(t *testing.T) {
 	}.explainOne(t, "1.70")
 	check(t, "verdict", f.Verdict, Update)
 	check(t, "changes", f.Changes, []Change{{"shim", "1.1.0", "1.1.1"}, {"low", "1.0.0", "2.0.0"}})
-}
-
-// As tempfile in zed: it accepts getrandom ">=0.3.0, <0.5", and getrandom 0.3.4
-// is locked too. Moving getrandom 0.4.1 back to 0.3.4 avoids the advisory, but it
-// is a downgrade, so it must not hide that the fix needs a newer compiler.
-func TestAWideRequirementDoesNotMoveBack(t *testing.T) {
-	f := world{
-		lock: []string{
-			"local app 0.1.0: top other", "top 1.0.0: mid@0.4.1", "other 1.0.0: mid@0.3.4",
-			"mid 0.3.4", "mid 0.4.1: low", "low 1.0.0",
-		},
-		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
-		releases: []string{
-			"top 1.0.0 1.60: mid=>=0.3.0,<0.5", "other 1.0.0 1.60: mid=^0.3",
-			"mid 0.3.4 1.60", "mid 0.4.1 1.60: low=^1",
-			"low 1.0.0 1.60", "low 1.0.1 1.90",
-		},
-	}.explainOne(t, "1.80")
-	check(t, "verdict", f.Verdict, Blocked)
-	check(t, "changes", f.Changes, []Change{{"low", "1.0.0", "1.0.1"}})
 }
 
 func TestOlderReleaseIsASeparateOption(t *testing.T) {
