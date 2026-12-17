@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,6 +163,19 @@ func TestCache(t *testing.T) {
 	}
 	expect("offline with a broken copy", version(offline), "error")
 	expect("broken copy is replaced", version(client), "2.0.0")
+
+	var warned bytes.Buffer
+	client.Warnings = &warned
+	delete(files, "/lo/w1/low1")
+	if err := os.Chtimes(saved, old, old); err != nil {
+		t.Fatal(err)
+	}
+	expect("old copy when the download fails", version(client), "2.0.0")
+	if !strings.Contains(warned.String(), "because the download failed") {
+		t.Errorf("no warning about the old copy, got %q", warned.String())
+	}
+	client.Warnings = nil
+	files["/lo/w1/low1"] = []byte(`{"vers":"2.0.0"}`)
 
 	if err := os.Remove(saved); err != nil {
 		t.Fatal(err)

@@ -31,6 +31,7 @@ func main() {
 }
 
 func run(args []string, client fetch.Client, out, errs io.Writer) int {
+	client.Warnings = errs
 	if len(args) > 0 && args[0] == "unblock" {
 		args = args[1:] // "cargo unblock" runs "cargo-unblock unblock"
 	}
