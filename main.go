@@ -176,17 +176,19 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, warnin
 // Without them the moves stay marked as unchecked.
 func checkForcedMoves(ctx context.Context, client fetch.Client, db *store.Store, found result, keep []string, warnings io.Writer) error {
 	crates, err := db.ForcedMoveCrates(found.Findings)
-	if err != nil || len(crates) == 0 {
+	if err != nil {
 		return err
 	}
-	releases, err := client.Releases(ctx, crates, keep)
-	if err != nil {
-		fmt.Fprintln(warnings, "cargo unblock: crates that a fix moves too are not checked:", err)
-		return nil
-	}
-	for _, crate := range crates {
-		if err := db.AddReleases(crate, releases[crate]); err != nil {
-			return err
+	if len(crates) > 0 {
+		releases, err := client.Releases(ctx, crates, keep)
+		if err != nil {
+			fmt.Fprintln(warnings, "cargo unblock: crates that a fix moves too are not checked:", err)
+			return nil
+		}
+		for _, crate := range crates {
+			if err := db.AddReleases(crate, releases[crate]); err != nil {
+				return err
+			}
 		}
 	}
 	return db.CheckForcedMoves(found.Findings, found.Rust)
