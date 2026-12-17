@@ -45,7 +45,6 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	path := flags.String("lockfile", "Cargo.lock", "the Cargo.lock to read")
 	asJSON := flags.Bool("json", false, "print JSON instead of text")
 	flags.BoolVar(&client.Offline, "offline", false, "use only saved downloads, whatever their age")
-	showVersion := flags.Bool("version", false, "print the version of this tool")
 	ignored := map[string]bool{}
 	flags.Func("ignore", "leave out an advisory, such as RUSTSEC-2024-0436 (can be repeated)", func(id string) error {
 		if !advisoryID.MatchString(id) {
@@ -54,6 +53,7 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 		ignored[id] = true
 		return nil
 	})
+	showVersion := flags.Bool("version", false, "print the version of this tool")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return exitClean
 	} else if err != nil {
