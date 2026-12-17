@@ -20,15 +20,13 @@ const shownChains = 3
 // result is what one run found. jsonFormat changes when a field is renamed,
 // removed or gets another meaning.
 type result struct {
-	Format               int       `json:"format"`
-	Rust                 string    `json:"rust"`
-	RustFrom             string    `json:"rust_from"` // "--rust" or the file it was read from
-	AdvisoriesDownloaded time.Time `json:"advisories_downloaded"`
-	Ignored              []string  `json:"ignored,omitempty"` // advisory IDs left out with --ignore
-	// Advisory IDs left out because .cargo/audit.toml ignores them, and not
-	// already in Ignored.
-	IgnoredByAuditToml []string        `json:"ignored_by_audit_toml,omitempty"`
-	Findings           []store.Finding `json:"findings"`
+	Format               int             `json:"format"`
+	Rust                 string          `json:"rust"`
+	RustFrom             string          `json:"rust_from"` // "--rust" or the file it was read from
+	AdvisoriesDownloaded time.Time       `json:"advisories_downloaded"`
+	Ignored              []string        `json:"ignored,omitempty"`               // advisory IDs left out with --ignore
+	IgnoredByAuditToml   []string        `json:"ignored_by_audit_toml,omitempty"` // left out by .cargo/audit.toml, and not in Ignored
+	Findings             []store.Finding `json:"findings"`
 }
 
 const jsonFormat = 1
