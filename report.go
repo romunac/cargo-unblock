@@ -219,9 +219,8 @@ func answer(f store.Finding, rust string) string {
 	for _, c := range f.Undeclared {
 		line("check", name(c)+" declares no Rust version, so it may not build on "+rust)
 	}
-	for _, m := range f.AlsoMoves {
-		forcedMoveLines(line, m, rust)
-	}
+	movesLines(line, f.AlsoMoves, rust)
+	movesLines(line, f.OlderAlsoMoves, rust)
 	for _, n := range f.Builds {
 		line("tierwatch", fmt.Sprintf("%s built on Rust %s for %d of %d targets", name(n.Crate), n.Rust, n.Passed, n.Targets))
 	}
@@ -276,6 +275,23 @@ func compatibleLine(version string) string {
 
 // forcedMoveLines explains a crate off the chain that a fix moves too. A move
 // that Cargo makes without trouble needs no line.
+// movesLines gives each crate one line per outcome: several crates can ask for
+// native-tls, and one pin settles them all.
+func movesLines(line func(label, text string), moves []store.ForcedMove, rust string) {
+	seen := map[store.ForcedMove]bool{}
+	for _, m := range moves {
+		outcome := store.ForcedMove{Crate: m.Crate, Checked: m.Checked, Picks: m.Picks, Fits: m.Fits, NeedsRust: m.NeedsRust}
+		if m.MoveFirst != nil {
+			outcome.Picks = m.MoveFirst.From + " " + m.MoveFirst.To
+		}
+		if m.Checked && m.ClashWith == nil && seen[outcome] {
+			continue
+		}
+		seen[outcome] = true
+		forcedMoveLines(line, m, rust)
+	}
+}
+
 func forcedMoveLines(line func(label, text string), m store.ForcedMove, rust string) {
 	needs := fmt.Sprintf("%s needs %s %s", name(m.By), m.Crate, m.Req)
 	switch {

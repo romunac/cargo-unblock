@@ -306,8 +306,8 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, ignore
 // moves too, and of the crates that use them, then works out what Cargo picks.
 // Without them the moves stay marked as unchecked.
 func checkForcedMoves(ctx context.Context, client fetch.Client, db *store.Store, found result, keep []string, warnings io.Writer) error {
-	// A crate that a fix adds can add others, a few levels deep at most in
-	// practice, so the rounds stop there.
+	// A release that a fix moves to or adds can ask for more, a few levels deep
+	// at most in practice, so the rounds stop there.
 	const rounds = 5
 	for round := 0; round < rounds; round++ {
 		crates, err := db.ForcedMoveCrates(found.Findings)
@@ -329,7 +329,7 @@ func checkForcedMoves(ctx context.Context, client fetch.Client, db *store.Store,
 		if err := db.CheckForcedMoves(found.Findings, found.Rust); err != nil {
 			return err
 		}
-		if more, err := db.FollowNewCrates(found.Findings); err != nil || !more {
+		if more, err := db.FollowMoves(found.Findings); err != nil || !more {
 			return err
 		}
 	}

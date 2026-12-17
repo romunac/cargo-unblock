@@ -150,3 +150,21 @@ func TestANewOptionalCrateOnByDefaultGetsAPin(t *testing.T) {
 	check(t, "new", m.New, true)
 	check(t, "fits", m.Fits, "1.0.0")
 }
+
+// As getrandom 0.3.3 adds wasi 0.14, whose newest release needs Rust 1.82, when
+// going back avoids an advisory in qdrant at Rust 1.70.
+func TestGoingBackChecksWhatItAdds(t *testing.T) {
+	f := checkForced(t, world{
+		lock:       []string{"local app 0.1.0: top", "top 1.3.0: low", "low 1.0.0"},
+		advisories: []Advisory{vulnerable("low", "1.0.0", "1.0.3")},
+		releases: []string{"top 1.2.0 1.60: adapter=^1", "top 1.3.0 1.60: low=^1",
+			"low 1.0.0 1.60", "low 1.0.3 1.90"},
+	}, []string{"adapter 1.0.0 1.60", "adapter 1.2.0 1.90"}, "1.70")
+	check(t, "older", f.Older, []Change{{"top", "1.3.0", "1.2.0"}})
+	check(t, "also moves", len(f.AlsoMoves), 0)
+	check(t, "older also moves", len(f.OlderAlsoMoves), 1)
+	m := f.OlderAlsoMoves[0]
+	check(t, "by", m.By, Crate{"top", "1.2.0"})
+	check(t, "new", m.New, true)
+	check(t, "fits", m.Fits, "1.0.0")
+}

@@ -49,3 +49,34 @@ func TestCheckedMovesSayWhatCargoDoes(t *testing.T) {
 		}
 	}
 }
+
+func TestGoingBackSaysWhatItAdds(t *testing.T) {
+	getrandom := store.Crate{Name: "getrandom", Version: "0.3.3"}
+	f := store.Finding{
+		Vulnerable: store.Crate{Name: "low", Version: "1.0.0"},
+		Chain:      []store.Crate{getrandom, {Name: "low", Version: "1.0.0"}},
+		Verdict:    store.NoFix,
+		StuckAt:    &store.Crate{Name: "low", Version: "1.0.0"},
+		Older:      []store.Change{{Crate: "getrandom", From: "0.3.4", To: "0.3.3"}},
+		OlderAlsoMoves: []store.ForcedMove{{By: getrandom, Crate: "wasi", Req: "^0.14.0", New: true,
+			Checked: true, Picks: "0.14.7", NeedsRust: "1.82.0", Fits: "0.14.2"}},
+	}
+	want := "  older     going back avoids it on Rust 1.70, but loses newer fixes: getrandom 0.3.4 -> 0.3.3\n" +
+		"  check     getrandom 0.3.3 needs wasi ^0.14.0: Cargo picks 0.14.7, which declares Rust 1.82.0, so pin an older one:\n" +
+		"            cargo update wasi@0.14 --precise 0.14.2\n"
+	if got := answer(f, "1.70"); !strings.Contains(got, want) {
+		t.Errorf("got:\n%s\nwant lines:\n%s", got, want)
+	}
+}
+
+func TestOnePinPerCrate(t *testing.T) {
+	pin := func(by string) store.ForcedMove {
+		return store.ForcedMove{By: store.Crate{Name: by, Version: "1.0.0"}, Crate: "native-tls", Req: "^0.2",
+			Checked: true, Picks: "0.2.18", NeedsRust: "1.80", Fits: "0.2.13"}
+	}
+	var b strings.Builder
+	movesLines(func(label, text string) { writeLine(&b, label, text) }, []store.ForcedMove{pin("reqwest"), pin("hyper-tls")}, "1.75")
+	if got := strings.Count(b.String(), "cargo update native-tls@0.2 --precise 0.2.13"); got != 1 {
+		t.Errorf("the pin shows %d times, want once:\n%s", got, b.String())
+	}
+}
