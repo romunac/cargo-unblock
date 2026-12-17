@@ -165,6 +165,19 @@ func TestNoFixWhenAParentHasNotAdoptedIt(t *testing.T) {
 	check(t, "fixed in", f.Advisories[0].FixedIn, "2.0.0")
 }
 
+// As with pin-utils in nushell: it is unmaintained with no replacement, but
+// nix 0.31.4 drops it. gatekeeper only accepts nix 0.26, so that is where the
+// fix stops, not at pin-utils.
+func TestNoFixNamesWhereADroppedDependencyStops(t *testing.T) {
+	f := world{
+		lock:       []string{"local app 0.1.0: top", "top 1.0.0: mid", "mid 1.0.0: low", "low 1.0.0"},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "")},
+		releases:   []string{"top 1.0.0 1.60: mid=^1", "top 1.1.0 1.60: mid=^1", "mid 1.0.0 1.60: low=^1", "mid 2.0.0 1.60", "low 1.0.0 1.60"},
+	}.explainOne(t, "1.70")
+	check(t, "verdict", f.Verdict, NoFix)
+	check(t, "stuck at", f.StuckAt, &Crate{"top", "1.0.0"})
+}
+
 func TestDroppingTheDependencyIsAFix(t *testing.T) {
 	f := world{
 		lock:       []string{"local app 0.1.0: top", "top 1.0.0: low", "low 1.0.0"},
