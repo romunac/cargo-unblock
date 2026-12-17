@@ -318,6 +318,25 @@ func TestASecondCleanVersionOfTheCrateDoesNotHideTheFix(t *testing.T) {
 	check(t, "changes", f.Changes, []Change{{"low", "2.0.0", "2.0.1"}})
 }
 
+// An old version can re-export the new one, as defmt 0.3 does, so the new one is
+// reached both directly and through the old one.
+func TestAReleaseReachedTwiceMovesOnce(t *testing.T) {
+	f := world{
+		lock: []string{
+			"local app 0.1.0: top", "top 1.0.0: shim@0.3.0 shim@1.1.0",
+			"shim 0.3.0: shim@1.1.0", "shim 1.1.0: low", "low 1.0.0",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "2.0.0")},
+		releases: []string{
+			"top 1.0.0 1.60: shim=^0.3 shim=^1", "shim 0.3.0 1.60: shim=^1",
+			"shim 1.1.0 1.60: low=^1", "shim 1.1.1 1.60: low=^2",
+			"low 1.0.0 1.60", "low 2.0.0 1.60",
+		},
+	}.explainOne(t, "1.70")
+	check(t, "verdict", f.Verdict, Update)
+	check(t, "changes", f.Changes, []Change{{"shim", "1.1.0", "1.1.1"}, {"low", "1.0.0", "2.0.0"}})
+}
+
 func TestOlderReleaseIsASeparateOption(t *testing.T) {
 	// mid 1.0.0 predates the dependency on low and top still accepts it, but
 	// losing a crate's own fixes is not an answer to give without saying so.

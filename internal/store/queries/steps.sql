@@ -1,5 +1,7 @@
 -- Every release the chosen candidate brings with it on the chain, top first,
 -- with the locked version each one replaces (empty when it is already locked).
+-- Grouped by release: a crate locked at two versions has a candidate for each, and
+-- both can be the same release.
 WITH RECURSIVE tree (id, depth) AS (
   SELECT :candidate, 0
   UNION
@@ -9,16 +11,19 @@ WITH RECURSIVE tree (id, depth) AS (
   JOIN release_dependency d ON d.release_id = c.release_id
   JOIN pick ON pick.package_id = c.package_id AND pick.crate = d.crate AND pick.req = d.req
 )
-SELECT c.crate, c.version, COALESCE(r.rust_version, ''), COALESCE(r.rust_number, 0),
-       CASE WHEN EXISTS (SELECT 1 FROM package p WHERE p.name = c.crate AND p.version = c.version) THEN ''
+SELECT r.crate, r.version, COALESCE(r.rust_version, ''), COALESCE(r.rust_number, 0),
+       CASE WHEN EXISTS (SELECT 1 FROM package p WHERE p.name = r.crate AND p.version = r.version) THEN ''
             ELSE COALESCE((
               SELECT p.version
               FROM chain JOIN package p ON p.id = chain.package_id
-              WHERE p.name = c.crate
-              ORDER BY p.sort_key <= c.sort_key DESC, p.sort_key DESC
+              WHERE p.name = r.crate
+              ORDER BY p.sort_key <= r.sort_key DESC, p.sort_key DESC
               LIMIT 1
             ), '') END
-FROM (SELECT id, MIN(depth) AS depth FROM tree GROUP BY id) t
-JOIN candidate c ON c.id = t.id
-JOIN release r ON r.id = c.release_id
-ORDER BY t.depth, c.crate, c.sort_key;
+FROM (
+  SELECT c.release_id, MIN(tree.depth) AS depth
+  FROM tree JOIN candidate c ON c.id = tree.id
+  GROUP BY c.release_id
+) t
+JOIN release r ON r.id = t.release_id
+ORDER BY t.depth, r.crate, r.sort_key;
