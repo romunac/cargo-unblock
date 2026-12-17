@@ -47,7 +47,7 @@ func TestReleases(t *testing.T) {
 			`{"name":"low_05","package":"low","req":"^0.5","kind":"normal","optional":true},` +
 			`{"name":"low","req":"^9","kind":"dev"},` +
 			`{"name":"unrelated","req":"^3","kind":"normal","optional":true},` +
-			`{"name":"new","req":"^3","kind":"normal"},` +
+			`{"name":"new","req":"^3","kind":"normal","features":["fast","inner/std","weak?/std","fast"]},` +
 			`{"name":"defaulted","req":"^4","kind":"normal","optional":true}],` +
 			`"features":{"default":["defaulted"]},"links":"z","yanked":false,"rust_version":"1.60"}` + "\n" +
 			`{"name":"top-crate","vers":"1.1.0","deps":[],"yanked":true,"rust_version":"not-a-version"}` + "\n")})
@@ -60,8 +60,11 @@ func TestReleases(t *testing.T) {
 			{Crate: "low", Req: "^1", Key: "low"},
 			{Crate: "real", Req: "^2", Key: "renamed"},
 			{Crate: "low", Req: "^0.5", Key: "low_05", Optional: true},
-			{Crate: "new", Req: "^3", Key: "new"}, // not kept, but a fix could add it
+			{Crate: "unrelated", Req: "^3", Key: "unrelated", Optional: true}, // a fix could add it
+			{Crate: "new", Req: "^3", Key: "new", Features: []string{"fast", "inner", "weak"}},
 			{Crate: "defaulted", Req: "^4", Key: "defaulted", Optional: true, ByDefault: true},
+		}, Turns: map[string][]string{
+			"default": {"defaulted"}, "defaulted": {"defaulted"}, "low_05": {"low_05"}, "unrelated": {"unrelated"},
 		}},
 		{Version: "1.1.0", Yanked: true},
 	}}
@@ -92,6 +95,28 @@ func TestOnByDefault(t *testing.T) {
 	}
 	if len(onByDefault(map[string][]string{"default": {"loop"}, "loop": {"default"}}, nil)) != 2 {
 		t.Error("a loop of features did not end with both turned on")
+	}
+}
+
+// As tower-http 0.6: "follow-redirect" turns on tower through "dep:", which
+// leaves no feature named tower.
+func TestFeatureTurns(t *testing.T) {
+	features := map[string][]string{
+		"default":         {},
+		"follow-redirect": {"futures-util", "dep:tower", "tower/util"},
+		"full":            {"follow-redirect", "trace"},
+		"trace":           {"tracing?/std"},
+	}
+	got := featureTurns(features, nil, []string{"futures-util", "tower", "tracing"})
+	want := map[string][]string{
+		"follow-redirect": {"futures-util", "tower"},
+		"full":            {"futures-util", "tower", "tracing"},
+		"trace":           {"tracing"},
+		"futures-util":    {"futures-util"},
+		"tracing":         {"tracing"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v\nwant %v", got, want)
 	}
 }
 

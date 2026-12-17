@@ -400,7 +400,8 @@ func forcedMoves(tx *sql.Tx, changes []Change) ([]ForcedMove, error) {
 		forced, err := collect(tx, query("forced_moves"), func(rows *sql.Rows) (m ForcedMove, err error) {
 			m.By = by
 			return m, rows.Scan(&m.Crate, &m.Req, &m.New)
-		}, sql.Named("crate", by.Name), sql.Named("version", by.Version))
+		}, sql.Named("crate", by.Name), sql.Named("version", by.Version),
+			sql.Named("asker", nil), sql.Named("asker_version", nil), sql.Named("asker_req", nil))
 		if err != nil {
 			return nil, fmt.Errorf("find what %s %s moves: %w", by.Name, by.Version, err)
 		}

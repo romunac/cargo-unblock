@@ -98,6 +98,15 @@ func (w world) releasesByCrate(t *testing.T) map[string][]Release {
 			r.Links = strings.TrimPrefix(f[3], "links=")
 		}
 		for _, dep := range strings.Fields(deps) {
+			if turns, ok := strings.CutPrefix(dep, "!"); ok { // !feature=key: turning on feature turns on key
+				feature, key, _ := strings.Cut(turns, "=")
+				if r.Turns == nil {
+					r.Turns = map[string][]string{}
+				}
+				r.Turns[feature] = append(r.Turns[feature], key)
+				continue
+			}
+			dep, asked, _ := strings.Cut(strings.TrimSuffix(dep, "]"), "[") // the features asked for
 			dep, optional := strings.CutPrefix(dep, "?")
 			dep, byDefault := strings.CutPrefix(dep, "+") // optional, on by default
 			name, req, _ := strings.Cut(dep, "=")
@@ -105,7 +114,11 @@ func (w world) releasesByCrate(t *testing.T) map[string][]Release {
 			if !renamed {
 				crate = key
 			}
-			r.Dependencies = append(r.Dependencies, Requirement{Crate: crate, Req: req, Key: key, Optional: optional || byDefault, ByDefault: byDefault})
+			requirement := Requirement{Crate: crate, Req: req, Key: key, Optional: optional || byDefault, ByDefault: byDefault}
+			if asked != "" {
+				requirement.Features = strings.Split(asked, ",")
+			}
+			r.Dependencies = append(r.Dependencies, requirement)
 		}
 		crates[f[0]] = append(crates[f[0]], r)
 	}

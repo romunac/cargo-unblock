@@ -60,6 +60,25 @@ CREATE TABLE release_dependency (
   PRIMARY KEY (release_id, key, crate, req, optional)
 ) STRICT, WITHOUT ROWID;
 
+-- The features of crate that a requirement asks for, as reqwest asks tower-http
+-- for "follow-redirect". Only those that turn on an optional dependency matter.
+CREATE TABLE requirement_feature (
+  release_id INTEGER NOT NULL REFERENCES release (id),
+  crate      TEXT NOT NULL,
+  req        TEXT NOT NULL,
+  feature    TEXT NOT NULL,
+  PRIMARY KEY (release_id, crate, req, feature)
+) STRICT, WITHOUT ROWID;
+
+-- Which optional dependencies, by their name in Cargo.toml, turning on a
+-- feature of a release turns on, directly or through other features.
+CREATE TABLE release_feature (
+  release_id INTEGER NOT NULL REFERENCES release (id),
+  feature    TEXT NOT NULL,
+  key        TEXT NOT NULL,
+  PRIMARY KEY (release_id, feature, key)
+) STRICT, WITHOUT ROWID;
+
 -- The requirements of each release that would apply to one locked package. An
 -- optional dependency applies when the locked release has it turned on, as the
 -- lockfile shows: Cargo leaves out optional dependencies that no feature enables.
