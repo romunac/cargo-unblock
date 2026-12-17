@@ -70,7 +70,10 @@ Some answers have extra lines:
 - `older`: going back to an older, compatible release avoids the problem on your
   compiler. You lose that crate's newer fixes. Releases with other known advisories are
   never offered.
-- `check`: a release declares no Rust version, so it may not build on your compiler.
+- `check`: a release declares no Rust version, so it may not build on your compiler. Or a
+  release asks for a crate off the chain at a version you have not locked, so Cargo moves
+  that crate too. Nothing checked whether that move fits your compiler, or whether your
+  other crates allow it; when one does not, Cargo refuses the update.
 - `tierwatch`: how that release really built on your compiler, or the closest older one
   tested, from [TierWatch](https://romunac.github.io/tierwatch/). It covers 50 `no_std`
   crates and never changes the verdict.
