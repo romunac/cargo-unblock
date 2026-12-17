@@ -176,7 +176,7 @@ func answer(f store.Finding, rust string) string {
 	}
 	switch f.Verdict {
 	case store.Update:
-		for i, command := range updateCommands(f.Changes) {
+		for i, command := range updateCommands(f.Changes, false) {
 			if i == 0 {
 				line(string(f.Verdict), command)
 			} else {
@@ -185,6 +185,12 @@ func answer(f store.Finding, rust string) string {
 		}
 	case store.Edit:
 		line(string(f.Verdict), edit)
+		// Cargo.lock only takes in the edit when Cargo resolves again. Updating
+		// the workspace members does that and leaves other locked crates alone.
+		line("then", "cargo update --workspace")
+		for _, command := range updateCommands(f.Changes, true) {
+			line("", command)
+		}
 	case store.Blocked:
 		line(string(f.Verdict), fmt.Sprintf("%s declares Rust %s", name(*f.BlockedBy), f.NeedsRust))
 		smallest := fmt.Sprintf("Rust %s -> at least %s", rust, f.NeedsRust)
@@ -221,15 +227,24 @@ func answer(f store.Finding, rust string) string {
 // updateCommands pins every release that moves, top first, so that the result
 // is what was checked. Cargo before 1.84 ignores rust-version when it picks
 // versions, so a plain "cargo update a b" could choose releases that need a
-// newer compiler. Moving a crate can move the ones below it as well, so after the
-// first command each crate is named by its compatible line, which matches it
-// both before and after it has moved.
-func updateCommands(changes []store.Change) []string {
+// newer compiler.
+//
+// Each command after the first moves a crate that an earlier one has already
+// touched: Cargo had to find a version for the new requirement, by keeping the
+// locked one, moving it, or adding the new line next to the old one. So the crate
+// is named by the compatible line it moves to, which matches it in every case.
+//
+// After an edit to Cargo.toml, Cargo picks the newest release the new
+// requirement allows, which can need a newer compiler than the one checked. So
+// every release that moves is pinned, and named by the line it is in by then.
+func updateCommands(changes []store.Change, edited bool) []string {
 	commands := make([]string, len(changes))
 	for i, c := range changes {
 		spec := c.Crate + "@" + c.From
-		if line := compatibleLine(c.From); i > 0 && line != "" && sameLine(line, c.To) {
+		if line := compatibleLine(c.To); (i > 0 || edited) && line != "" {
 			spec = c.Crate + "@" + line
+		} else if edited {
+			spec = c.Crate // a pre-release has no line, and the edit has moved it from c.From
 		}
 		commands[i] = fmt.Sprintf("cargo update %s --precise %s", spec, c.To)
 	}
@@ -237,14 +252,12 @@ func updateCommands(changes []store.Change) []string {
 }
 
 // compatibleLine is the part of a version that Cargo keeps in a caret
-// requirement: "1" for 1.4.2, "0.3" for 0.3.7, "0.0.5" for 0.0.5. It is empty
-// for pre-releases and versions with build metadata.
+// requirement: "1" for 1.4.2, "0.3" for 0.3.7, "0.0.5" for 0.0.5. Build metadata
+// is left out. It is empty for pre-releases, which have no line.
 func compatibleLine(version string) string {
-	if strings.ContainsAny(version, "-+") {
-		return ""
-	}
+	version, _, _ = strings.Cut(version, "+")
 	parts := strings.Split(version, ".")
-	if len(parts) != 3 {
+	if strings.Contains(version, "-") || len(parts) != 3 {
 		return ""
 	}
 	switch {
@@ -256,5 +269,3 @@ func compatibleLine(version string) string {
 		return version
 	}
 }
-
-func sameLine(line, version string) bool { return compatibleLine(version) == line }

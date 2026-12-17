@@ -63,7 +63,7 @@ advisories were downloaded.
 | Verdict | Meaning |
 | --- | --- |
 | `UPDATE` | The printed `cargo update` command should be enough |
-| `EDIT` | It fits your compiler, but a direct dependency needs a new version in `Cargo.toml` |
+| `EDIT` | It fits your compiler, but a direct dependency needs a new version in `Cargo.toml`. After the edit, the printed `cargo update` commands take it in and pin each release to the one that was checked |
 | `BLOCKED` | Every newer release that carries the fix needs a newer compiler. The lowest one is shown |
 | `NO FIX` | No newer release avoids the vulnerable version yet |
 
