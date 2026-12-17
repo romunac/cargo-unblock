@@ -70,7 +70,7 @@ func (c Client) Fleet(ctx context.Context, login ServitorLogin, warnings io.Writ
 			return nil, nil, err
 		}
 		for _, h := range fleet.Hosts {
-			hosts = append(hosts, store.Host{ID: printable(h.ID), Name: printable(h.Name), Health: printable(h.Health)})
+			hosts = append(hosts, store.Host{ID: hostID(h.ID), Name: printable(h.Name), Health: printable(h.Health)})
 		}
 		for _, status := range []string{"open", "in_progress"} {
 			var page struct {
@@ -84,12 +84,16 @@ func (c Client) Fleet(ctx context.Context, login ServitorLogin, warnings io.Writ
 					incidentPage, status, printable(tenant.Name))
 			}
 			for _, i := range page.Incidents {
-				incidents = append(incidents, store.Incident{HostID: printable(i.HostID), Critical: i.Severity == "critical"})
+				incidents = append(incidents, store.Incident{HostID: hostID(i.HostID), Critical: i.Severity == "critical"})
 			}
 		}
 	}
 	return hosts, incidents, nil
 }
+
+// hostID writes a host ID as hosts.toml entries are compared: host IDs are
+// UUIDs, which mean the same in either case.
+func hostID(id string) string { return strings.ToLower(printable(id)) }
 
 // servitorBase checks the address before a password is sent to it.
 func servitorBase(address string) (string, error) {

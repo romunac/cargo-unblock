@@ -115,6 +115,20 @@ Not checked, because hosts.toml does not list them
 	}
 }
 
+func TestHostIDsMatchInAnyCase(t *testing.T) {
+	fakeServitor(t, map[string]string{
+		"GET /v1/tenants/t1/fleet":                 `{"hosts":[{"id":"H-UPPER","name":"api-1","health":"offline"}]}`,
+		"GET /v1/tenants/t1/incidents?status=open": `{"incidents":[{"hostId":"H-Upper","severity":"critical"}]}`,
+	})
+	path := hostsFile(t, entry("h-upper", "Cargo.lock", ""))
+	var out, errs bytes.Buffer
+	run([]string{"hosts", "--file", path}, robigusClient(t), &out, &errs)
+	want := "Update after the host has recovered\n  api-1 (offline, 1 unresolved incident, 1 critical): EDIT heapless 0.8.0\n"
+	if !strings.HasPrefix(out.String(), want) {
+		t.Errorf("output:\n%s%s\nwant it to start with:\n%s", out.String(), errs.String(), want)
+	}
+}
+
 func TestBlockedHostsHaveNothingToInstall(t *testing.T) {
 	fakeServitor(t, nil)
 	path := hostsFile(t, entry("h-nosensor", "Cargo.lock", `rust = "1.93.1"`))
