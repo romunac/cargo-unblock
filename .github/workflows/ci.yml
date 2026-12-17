@@ -40,6 +40,8 @@ jobs:
         canonical/robigus/60fc594c7aee8dc65ae8800da368a02da34d2c8c
         krusta-ai/krusta/a52c0c69adf678f98a72df4ab4d580d42f25a7b8
         romunac/tierwatch/main
+        helix-editor/helix/ffcec2edeb996a0169ca50e5d3e707cf1a1fb4b4
+        meilisearch/meilisearch/aec2b6e44b955f36916ebbdfe320531334d0b1e5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
