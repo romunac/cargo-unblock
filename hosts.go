@@ -104,7 +104,7 @@ func readHosts(path string) ([]hostEntry, error) {
 		if h.ID == "" || h.Lockfile == "" {
 			return nil, fmt.Errorf("%s: host %d needs an id and a lockfile", path, i+1)
 		}
-		h.ID = strings.ToLower(h.ID) // as Servitor writes its IDs
+		h.ID = strings.ToLower(h.ID) // as Fleet writes them
 		if seen[h.ID] {
 			return nil, fmt.Errorf("%s: lists host %s twice", path, h.ID)
 		}
