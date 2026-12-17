@@ -68,3 +68,15 @@ func TestGoingBackSaysWhatItAdds(t *testing.T) {
 		t.Errorf("got:\n%s\nwant lines:\n%s", got, want)
 	}
 }
+
+func TestOnePinPerCrate(t *testing.T) {
+	pin := func(by string) store.ForcedMove {
+		return store.ForcedMove{By: store.Crate{Name: by, Version: "1.0.0"}, Crate: "native-tls", Req: "^0.2",
+			Checked: true, Picks: "0.2.18", NeedsRust: "1.80", Fits: "0.2.13"}
+	}
+	var b strings.Builder
+	movesLines(func(label, text string) { writeLine(&b, label, text) }, []store.ForcedMove{pin("reqwest"), pin("hyper-tls")}, "1.75")
+	if got := strings.Count(b.String(), "cargo update native-tls@0.2.18 --precise 0.2.13"); got != 1 {
+		t.Errorf("the pin shows %d times, want once:\n%s", got, b.String())
+	}
+}
