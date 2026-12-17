@@ -176,7 +176,13 @@ func answer(f store.Finding, rust string) string {
 	}
 	switch f.Verdict {
 	case store.Update:
-		line(string(f.Verdict), updateCommand(f.Changes))
+		for i, command := range updateCommands(f.Changes) {
+			if i == 0 {
+				line(string(f.Verdict), command)
+			} else {
+				line("", command)
+			}
+		}
 	case store.Edit:
 		line(string(f.Verdict), edit)
 	case store.Blocked:
@@ -212,16 +218,43 @@ func answer(f store.Finding, rust string) string {
 	return b.String()
 }
 
-// updateCommand is exact for one crate. For several, Cargo has to pick versions
-// that fit each other, so no versions are forced.
-func updateCommand(changes []store.Change) string {
-	if len(changes) == 1 {
-		c := changes[0]
-		return fmt.Sprintf("cargo update %s@%s --precise %s", c.Crate, c.From, c.To)
+// updateCommands pins every release that moves, top first, so that the result
+// is what was checked. Cargo before 1.84 ignores rust-version when it picks
+// versions, so a plain "cargo update a b" could choose releases that need a
+// newer compiler. Moving a crate can move the ones below it as well, so after the
+// first command each crate is named by its compatible line, which matches it
+// both before and after it has moved.
+func updateCommands(changes []store.Change) []string {
+	commands := make([]string, len(changes))
+	for i, c := range changes {
+		spec := c.Crate + "@" + c.From
+		if line := compatibleLine(c.From); i > 0 && line != "" && sameLine(line, c.To) {
+			spec = c.Crate + "@" + line
+		}
+		commands[i] = fmt.Sprintf("cargo update %s --precise %s", spec, c.To)
 	}
-	command := "cargo update"
-	for _, c := range changes {
-		command += fmt.Sprintf(" %s@%s", c.Crate, c.From)
-	}
-	return command
+	return commands
 }
+
+// compatibleLine is the part of a version that Cargo keeps in a caret
+// requirement: "1" for 1.4.2, "0.3" for 0.3.7, "0.0.5" for 0.0.5. It is empty
+// for pre-releases and versions with build metadata.
+func compatibleLine(version string) string {
+	if strings.ContainsAny(version, "-+") {
+		return ""
+	}
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	switch {
+	case parts[0] != "0":
+		return parts[0]
+	case parts[1] != "0":
+		return "0." + parts[1]
+	default:
+		return version
+	}
+}
+
+func sameLine(line, version string) bool { return compatibleLine(version) == line }
