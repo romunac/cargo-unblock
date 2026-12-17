@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/romunac/cargo-unblock/internal/cargover"
 	"github.com/romunac/cargo-unblock/internal/store"
 )
 
@@ -177,7 +178,13 @@ func forcedMoveLines(line func(label, text string), m store.ForcedMove, rust str
 		line("", fmt.Sprintf("cargo update %s@%s --precise %s", m.Crate, m.MoveFirst.From, m.MoveFirst.To))
 	case m.NeedsRust != "" && m.Fits != "":
 		line("check", fmt.Sprintf("%s: Cargo picks %s, which declares Rust %s, so pin an older one:", needs, m.Picks, m.NeedsRust))
-		line("", fmt.Sprintf("cargo update %s@%s --precise %s", m.Crate, m.Picks, m.Fits))
+		// The line names the package even when Cargo picks another release, as
+		// it can after an edit to Cargo.toml.
+		spec := m.Picks
+		if l := cargover.CompatibleLine(m.Picks); l != "" {
+			spec = l
+		}
+		line("", fmt.Sprintf("cargo update %s@%s --precise %s", m.Crate, spec, m.Fits))
 	case m.NeedsRust != "":
 		line("check", fmt.Sprintf("%s, and every such release needs a newer Rust than %s: %s %s declares %s", needs, rust, m.Crate, m.Picks, m.NeedsRust))
 	}
