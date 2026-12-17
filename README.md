@@ -73,7 +73,8 @@ Some answers have extra lines:
 - `check`: a release declares no Rust version, so it may not build on your compiler. Or a
   release asks for a crate off the chain at a version you have not locked, so Cargo moves
   or adds that crate too. That counts optional crates its default features turn on, and
-  what an added crate asks for in turn. Then the line says whether your other crates make Cargo refuse the
+  what a moved or added crate asks for in turn. Going back to an older release gets the
+  same lines. Then the line says whether your other crates make Cargo refuse the
   update, which crate to move first, or which release to pin because Cargo would pick one
   that needs a newer Rust. A move that needs none of that gets no line.
 - `tierwatch`: how that release really built on your compiler, or the closest older one
