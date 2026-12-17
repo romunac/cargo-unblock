@@ -150,7 +150,12 @@ func pinnedRust(flagValue, lockfilePath string) (rust, from string, err error) {
 		return flagValue, "--rust", err
 	}
 	rust, from, err = toolchain.Detect(filepath.Dir(lockfilePath))
-	if errors.Is(err, toolchain.ErrNotPinned) {
+	var named *toolchain.ChannelError
+	switch {
+	case errors.As(err, &named):
+		err = fmt.Errorf("%s next to %s names %q, not a version number: say which Rust it stands for, for example --rust 1.93.1",
+			named.File, lockfilePath, named.Channel)
+	case errors.Is(err, toolchain.ErrNotPinned):
 		err = fmt.Errorf("%w next to %s: say which one you use, for example --rust 1.93.1", err, lockfilePath)
 	}
 	return rust, from, err
