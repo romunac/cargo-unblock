@@ -26,6 +26,20 @@ const (
 	exitFindings = 2
 )
 
+const usage = `Explains why a Rust security fix cannot be installed on your pinned compiler,
+and names the smallest change that unblocks it.
+
+Usage:
+  cargo unblock [options]   check the Cargo.lock in this folder
+  cargo unblock hosts       say which Servitor hosts to update first (see hosts -h)
+
+Options:
+`
+
+const usageExit = `
+Exit status: 0 when nothing is found, 1 on an error, 2 when there are findings.
+`
+
 func main() {
 	os.Exit(run(os.Args[1:], fetch.NewClient(), os.Stdout, os.Stderr))
 }
@@ -44,6 +58,11 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	asJSON := flags.Bool("json", false, "print JSON instead of text")
 	flags.BoolVar(&client.Offline, "offline", false, "use only saved downloads, whatever their age")
 	showVersion := flags.Bool("version", false, "print the version of this tool")
+	flags.Usage = func() {
+		fmt.Fprint(flags.Output(), usage)
+		flags.PrintDefaults()
+		fmt.Fprint(flags.Output(), usageExit)
+	}
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return exitClean
 	} else if err != nil {

@@ -36,11 +36,25 @@ const hostsCaution = `This assumes each host runs what its lockfile says. For th
 cargo unblock --lockfile PATH on that lockfile.
 `
 
+const hostsUsage = `Says which Servitor hosts to update first, from the lockfile each one runs.
+Sign in with SERVITOR_URL, SERVITOR_EMAIL and SERVITOR_PASSWORD in the environment.
+
+Usage:
+  cargo unblock hosts [options]
+
+Options:
+`
+
 // runHosts is "cargo unblock hosts": which Servitor hosts to update first.
 func runHosts(args []string, client fetch.Client, out, errs io.Writer) int {
 	flags := flag.NewFlagSet("cargo unblock hosts", flag.ContinueOnError)
 	flags.SetOutput(errs)
 	path := flags.String("file", "hosts.toml", "the file that says which Cargo.lock each Servitor host runs")
+	flags.Usage = func() {
+		fmt.Fprint(flags.Output(), hostsUsage)
+		flags.PrintDefaults()
+		fmt.Fprint(flags.Output(), usageExit)
+	}
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return exitClean
 	} else if err != nil {
