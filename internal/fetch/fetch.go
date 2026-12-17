@@ -321,6 +321,8 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 				Kind     string `json:"kind"`
 				Optional bool   `json:"optional"`
 			} `json:"deps"`
+			Features  map[string][]string `json:"features"`
+			Features2 map[string][]string `json:"features2"`
 		}
 		if err := decoder.Decode(&entry); errors.Is(err, io.EOF) {
 			return releases, nil
@@ -331,21 +333,57 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 		if _, err := cargover.RustNumber(entry.RustVersion); err == nil {
 			release.RustVersion = entry.RustVersion // anything unreadable counts as undeclared
 		}
+		byDefault := onByDefault(entry.Features, entry.Features2)
 		for _, d := range entry.Dependencies {
 			name := d.Name
 			if d.Package != "" {
 				name = d.Package
 			}
 			// A requirement on a crate that is not locked is kept when it is not
-			// optional: a fix that brings it adds it to the lockfile.
-			if d.Kind != "dev" && (keep[name] || !d.Optional) {
+			// optional, or the default features turn it on: a fix that brings it
+			// adds it to the lockfile.
+			onByDefault := d.Optional && byDefault[d.Name]
+			if d.Kind != "dev" && (keep[name] || !d.Optional || onByDefault) {
 				release.Dependencies = append(release.Dependencies, store.Requirement{
-					Crate: name, Req: d.Req, Key: d.Name, Optional: d.Optional,
+					Crate: name, Req: d.Req, Key: d.Name, Optional: d.Optional, ByDefault: onByDefault,
 				})
 			}
 		}
 		releases = append(releases, release)
 	}
+}
+
+// onByDefault lists the dependencies, by their name in Cargo.toml, that the
+// default features name. A weak "dep?/feature" counts too: Cargo puts that
+// dependency in Cargo.lock even though it builds without it, as faster-hex
+// 0.10.1 brings defmt through "alloc" (rust-lang/cargo#10801).
+func onByDefault(features, features2 map[string][]string) map[string]bool {
+	on, seen := map[string]bool{}, map[string]bool{}
+	var visit func(feature string)
+	visit = func(feature string) {
+		if seen[feature] {
+			return
+		}
+		seen[feature] = true
+		for _, values := range [][]string{features[feature], features2[feature]} {
+			for _, value := range values {
+				dep, _, enablesDep := strings.Cut(value, "/")
+				switch {
+				case strings.HasPrefix(value, "dep:"):
+					on[strings.TrimPrefix(value, "dep:")] = true
+				case enablesDep:
+					dep = strings.TrimSuffix(dep, "?")
+					on[dep] = true
+					visit(dep)
+				default:
+					on[value] = true // an optional dependency is a feature of the same name
+					visit(value)
+				}
+			}
+		}
+	}
+	visit("default")
+	return on
 }
 
 // Builds downloads TierWatch's results: which crate versions really built on

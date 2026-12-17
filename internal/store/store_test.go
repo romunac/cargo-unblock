@@ -96,12 +96,13 @@ func (w world) releasesByCrate(t *testing.T) map[string][]Release {
 		r := Release{Version: f[1], RustVersion: strings.TrimPrefix(f[2], "-"), Yanked: yanked}
 		for _, dep := range strings.Fields(deps) {
 			dep, optional := strings.CutPrefix(dep, "?")
+			dep, byDefault := strings.CutPrefix(dep, "+") // optional, on by default
 			name, req, _ := strings.Cut(dep, "=")
 			key, crate, renamed := strings.Cut(name, ":")
 			if !renamed {
 				crate = key
 			}
-			r.Dependencies = append(r.Dependencies, Requirement{Crate: crate, Req: req, Key: key, Optional: optional})
+			r.Dependencies = append(r.Dependencies, Requirement{Crate: crate, Req: req, Key: key, Optional: optional || byDefault, ByDefault: byDefault})
 		}
 		crates[f[0]] = append(crates[f[0]], r)
 	}

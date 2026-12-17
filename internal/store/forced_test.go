@@ -121,3 +121,17 @@ func TestANewCrateThatNeedsANewerRustGetsAPin(t *testing.T) {
 	check(t, "needs rust", m.NeedsRust, "1.90")
 	check(t, "fits", m.Fits, "1.0.0")
 }
+
+// As faster-hex 0.10.1 brings defmt through its default features in helix.
+func TestANewOptionalCrateOnByDefaultGetsAPin(t *testing.T) {
+	f := checkForced(t, world{
+		lock:       []string{"local app 0.1.0: top", "top 1.0.0: low", "low 1.0.0"},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
+		releases:   []string{"top 1.0.0 1.60: low=^1", "low 1.0.0 1.60", "low 1.0.1 1.60: +adapter=^1 ?off=^1"},
+	}, []string{"adapter 1.0.0 1.60", "adapter 1.2.0 1.90", "off 1.0.0 1.90"}, "1.80")
+	check(t, "also moves", len(f.AlsoMoves), 1)
+	m := f.AlsoMoves[0]
+	check(t, "crate", m.Crate, "adapter")
+	check(t, "new", m.New, true)
+	check(t, "fits", m.Fits, "1.0.0")
+}
