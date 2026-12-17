@@ -694,3 +694,20 @@ func TestAVersionOffTheChainThatLeadsToTheAdvisoryIsNotSafe(t *testing.T) {
 	}
 	t.Fatalf("no finding for low 1.0.0 in %+v", findings)
 }
+
+// As in helix: tokio 1.51.6 needs mio ^1.2, and the locked mio 1.0.0 does not
+// meet it, so Cargo has to move mio too, which nothing here checked.
+func TestCratesOffTheChainThatMoveTooAreListed(t *testing.T) {
+	f := world{
+		lock: []string{
+			"local app 0.1.0: top helper", "top 1.0.0: low", "low 1.0.0: mio", "mio 1.0.0", "helper 1.0.0: mio",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
+		releases: []string{
+			"top 1.0.0 1.60: low=^1",
+			"low 1.0.0 1.60: ?mio=^1.0", "low 1.0.1 1.60: ?mio=^1.2 brand-new=^1",
+		},
+	}.explainOne(t, "1.80")
+	check(t, "verdict", f.Verdict, Update)
+	check(t, "also moves", f.AlsoMoves, []ForcedMove{{By: Crate{"low", "1.0.1"}, Crate: "mio", Req: "^1.2"}})
+}

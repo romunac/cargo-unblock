@@ -272,7 +272,13 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, ignore
 	if err != nil || len(crates) == 0 {
 		return found, err
 	}
-	releases, err := client.Releases(ctx, crates, crates)
+	// Requirements on every locked crate are kept, not only on the chain, so that
+	// a crate off the chain that a fix moves too can be pointed out.
+	keep := make([]string, 0, len(locked))
+	for name := range locked {
+		keep = append(keep, name)
+	}
+	releases, err := client.Releases(ctx, crates, keep)
 	if err != nil {
 		return found, err
 	}

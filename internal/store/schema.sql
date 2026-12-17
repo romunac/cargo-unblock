@@ -69,6 +69,13 @@ CREATE TABLE active_dependency (
   PRIMARY KEY (package_id, release_id, crate, req)
 ) STRICT, WITHOUT ROWID;
 
+-- The crates of every chain, as ChainCrates lists them. Only requirements on
+-- these need to be known as active: the rest of release_dependency is read for
+-- the few releases a fix moves to.
+CREATE TABLE chain_crate (
+  name TEXT PRIMARY KEY
+) STRICT, WITHOUT ROWID;
+
 -- What TierWatch saw when it built a crate on a real compiler.
 CREATE TABLE build_check (
   crate       TEXT NOT NULL,
