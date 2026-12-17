@@ -377,6 +377,10 @@ func TestOlderReleaseOfADirectDependency(t *testing.T) {
 			check(t, "vulnerable", findings[0].Vulnerable.Name, "low")
 			check(t, "verdict", findings[0].Verdict, Blocked)
 			check(t, "older", findings[0].Older, test.want)
+			if test.want != nil {
+				// app asks for top in its own Cargo.toml, which may not allow going back.
+				check(t, "older edit", findings[0].OlderEdit, []string{"top"})
+			}
 		})
 	}
 }

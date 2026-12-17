@@ -63,6 +63,7 @@ type Finding struct {
 	BlockedBy  *Crate        `json:"blocked_by,omitempty"` // Blocked: the release that needs it
 	StuckAt    *Crate        `json:"stuck_at,omitempty"`   // NoFix: where the fix stops travelling up the chain
 	Older      []Change      `json:"older,omitempty"`      // Blocked and NoFix: moving back to these also avoids it
+	OlderEdit  []string      `json:"older_edit,omitempty"` // crates in Older that a workspace member asks for itself
 	Undeclared []Crate       `json:"undeclared,omitempty"` // releases to move to that declare no Rust version
 	Builds     []BuildNote   `json:"builds,omitempty"`     // for BlockedBy and Undeclared, where TierWatch has results
 }
@@ -352,6 +353,26 @@ func addOlderOption(tx *sql.Tx, f *Finding, directID int64, rust int) error {
 		f.Older = append(f.Older, s.change())
 		if s.rust == "" && !slices.Contains(f.Undeclared, s.crate) {
 			f.Undeclared = append(f.Undeclared, s.crate)
+		}
+	}
+
+	// A workspace member's Cargo.toml may ask for at least the locked version, and
+	// Cargo.lock does not say. Going back below it would need an edit there.
+	for _, c := range f.Older {
+		var asked bool
+		err := tx.QueryRow(`
+			SELECT EXISTS (
+			  SELECT 1
+			  FROM package child
+			  JOIN dependency d ON d.child_id = child.id
+			  JOIN package member ON member.id = d.parent_id AND member.from_crates_io = 0
+			  WHERE child.name = ? AND child.version = ?
+			)`, c.Crate, c.From).Scan(&asked)
+		if err != nil {
+			return err
+		}
+		if asked {
+			f.OlderEdit = append(f.OlderEdit, c.Crate)
 		}
 	}
 	return nil
