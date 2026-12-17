@@ -152,7 +152,8 @@ and the compiler each one needs.
 
 Run the tests with `go test ./...`. They need no network.
 
-To publish a release, push a tag such as `v0.1.0` on a commit from `main`.
+To publish a release, add it to [CHANGELOG.md](CHANGELOG.md), then push a tag such as
+`v0.1.0` on a commit from `main`.
 [The workflow](.github/workflows/release.yml) builds the downloads with
 [scripts/build-release.sh](scripts/build-release.sh), tries them, and publishes them.
 
