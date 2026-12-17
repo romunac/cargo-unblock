@@ -65,10 +65,10 @@ func (s *Store) CheckForcedMoves(findings []Finding, rust string) error {
 	}
 	for i := range findings {
 		f := &findings[i]
-		if err := s.checkMoves(f.Changes, f.AlsoMoves, pin); err != nil {
+		if err := s.checkMoves(f.Changes, f.AlsoMoves, f.Verdict == Edit, pin); err != nil {
 			return err
 		}
-		if err := s.checkMoves(f.Older, f.OlderAlsoMoves, pin); err != nil {
+		if err := s.checkMoves(f.Older, f.OlderAlsoMoves, false, pin); err != nil {
 			return err
 		}
 	}
@@ -76,7 +76,7 @@ func (s *Store) CheckForcedMoves(findings []Finding, rust string) error {
 }
 
 // checkMoves checks what one set of changes moves too.
-func (s *Store) checkMoves(changes []Change, moves []ForcedMove, pin int) error {
+func (s *Store) checkMoves(changes []Change, moves []ForcedMove, edited bool, pin int) error {
 	// Crates that move with the fix, or are moved too, keep nothing locked.
 	moving := map[string]bool{}
 	for _, c := range changes {
@@ -111,6 +111,11 @@ func (s *Store) checkMoves(changes []Change, moves []ForcedMove, pin int) error 
 	freed := map[string]bool{}
 	for _, key := range below {
 		freed[key] = true
+	}
+	if edited {
+		// After an edit to Cargo.toml, locked versions only guide Cargo,
+		// which moves any of them that it has to.
+		freed = nil
 	}
 	for j := range moves {
 		if moves[j].Checked {
@@ -163,7 +168,7 @@ func (s *Store) checkForcedMove(m *ForcedMove, moving, freed map[string]bool, pi
 		if moving[user.Name] || !sameLine(uses, allowed) {
 			continue
 		}
-		if !freed[m.Crate+" "+uses] {
+		if freed != nil && !freed[m.Crate+" "+uses] { // nil: everything is free
 			held = uses
 		}
 		reqs, err := collect(s.db, `
