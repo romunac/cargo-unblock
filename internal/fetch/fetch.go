@@ -341,6 +341,7 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 			Version      string `json:"vers"`
 			Yanked       bool   `json:"yanked"`
 			RustVersion  string `json:"rust_version"`
+			Links        string `json:"links"`
 			Dependencies []struct {
 				Name     string `json:"name"`
 				Package  string `json:"package"` // the real name of a renamed dependency
@@ -356,7 +357,7 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 		} else if err != nil {
 			return nil, err
 		}
-		release := store.Release{Version: entry.Version, Yanked: entry.Yanked}
+		release := store.Release{Version: entry.Version, Yanked: entry.Yanked, Links: entry.Links}
 		if _, err := cargover.RustNumber(entry.RustVersion); err == nil {
 			release.RustVersion = entry.RustVersion // anything unreadable counts as undeclared
 		}

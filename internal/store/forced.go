@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -128,6 +129,37 @@ func (s *Store) checkMoves(changes []Change, moves []ForcedMove, edited bool, pi
 	return nil
 }
 
+// checkLinks marks a clash when the release Cargo would add links a native
+// library that a version of another line, kept by a crate that stays, links
+// too: Cargo builds one package per library, as tikv-jemalloc-sys 0.8 cannot
+// join the 0.7 that tikv-jemallocator keeps in qdrant.
+func (s *Store) checkLinks(m *ForcedMove, users [][3]string, allowed []forcedRelease, moving map[string]bool) error {
+	var links sql.NullString
+	err := s.db.QueryRow(`SELECT links FROM release WHERE crate = ? AND version = ?`, m.Crate, allowed[0].version).Scan(&links)
+	if err != nil || !links.Valid {
+		return err
+	}
+	for _, u := range users {
+		user, uses := Crate{Name: u[0], Version: u[1]}, u[2]
+		if moving[user.Name] || sameLine(uses, allowed) {
+			continue
+		}
+		// ring puts its version in the name, so two lines of it can coexist.
+		var kept sql.NullString
+		err := s.db.QueryRow(`SELECT links FROM release WHERE crate = ? AND version = ?`, m.Crate, uses).Scan(&kept)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if kept == links {
+			m.ClashWith, m.ClashReq, m.ClashLinks = &user, uses, links.String
+			return nil
+		}
+	}
+	return nil
+}
+
 func (s *Store) checkForcedMove(m *ForcedMove, moving, freed map[string]bool, pin int) error {
 	releases, err := collect(s.db, `
 		SELECT version, COALESCE(rust_version, ''), COALESCE(rust_number, 0)
@@ -196,6 +228,9 @@ func (s *Store) checkForcedMove(m *ForcedMove, moving, freed map[string]bool, pi
 		}
 	}
 	m.Checked = true
+	if err := s.checkLinks(m, users, allowed, moving); err != nil || m.ClashWith != nil {
+		return err
+	}
 	fits := slices.IndexFunc(allowed, func(r forcedRelease) bool { return r.rustNumber <= pin })
 	if held != "" {
 		// Cargo will not move a version that the update does not free, so it has

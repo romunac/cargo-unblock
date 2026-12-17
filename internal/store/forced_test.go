@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // checkForced explains the world, loads the releases of the crates that move
 // too, as main does, and checks those moves.
@@ -167,4 +170,32 @@ func TestGoingBackChecksWhatItAdds(t *testing.T) {
 	check(t, "by", m.By, Crate{"top", "1.2.0"})
 	check(t, "new", m.New, true)
 	check(t, "fits", m.Fits, "1.0.0")
+}
+
+// As tikv-jemalloc-sys in qdrant: tikv-jemalloc-ctl 0.8 asks for sys 0.8, but
+// tikv-jemallocator stays and keeps sys 0.7, and both link "jemalloc".
+func TestTwoLinesThatLinkTheSameLibraryClash(t *testing.T) {
+	for name, links := range map[string]string{"same library": " links=jemalloc", "no library": "", "another library": " links=ring_core"} {
+		t.Run(name, func(t *testing.T) {
+			f := checkForced(t, world{
+				lock: []string{"local app 0.1.0: top alloc", "top 1.0.0: low sys", "low 1.0.0",
+					"sys 0.7.1", "alloc 0.7.0: sys"},
+				advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
+				releases: []string{"top 1.0.0 1.60: low==1.0.0 sys=^0.7", "top 1.1.0 1.60: low=^1.0.1 sys=^0.8",
+					"low 1.0.0 1.60", "low 1.0.1 1.60"},
+			}, []string{"sys 0.7.1 1.60" + links, "sys 0.8.0 1.60" + strings.ReplaceAll(links, "ring_core", "ring_core_0_8"),
+				"alloc 0.7.0 1.60: sys=^0.7"}, "1.80")
+			if len(f.AlsoMoves) != 1 {
+				t.Fatalf("also moves: %+v in %+v", f.AlsoMoves, f)
+			}
+			m := f.AlsoMoves[0]
+			if name != "same library" {
+				check(t, "clash with", m.ClashWith, (*Crate)(nil))
+				return
+			}
+			check(t, "clash with", m.ClashWith, &Crate{"alloc", "0.7.0"})
+			check(t, "keeps", m.ClashReq, "0.7.1")
+			check(t, "links", m.ClashLinks, "jemalloc")
+		})
+	}
 }

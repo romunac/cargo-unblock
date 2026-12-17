@@ -94,6 +94,9 @@ func (w world) releasesByCrate(t *testing.T) map[string][]Release {
 		head, yanked := strings.CutPrefix(head, "yanked ")
 		f := strings.Fields(head)
 		r := Release{Version: f[1], RustVersion: strings.TrimPrefix(f[2], "-"), Yanked: yanked}
+		if len(f) > 3 {
+			r.Links = strings.TrimPrefix(f[3], "links=")
+		}
 		for _, dep := range strings.Fields(deps) {
 			dep, optional := strings.CutPrefix(dep, "?")
 			dep, byDefault := strings.CutPrefix(dep, "+") // optional, on by default

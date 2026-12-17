@@ -300,6 +300,11 @@ func forcedMoveLines(line func(label, text string), m store.ForcedMove, rust str
 	case !m.Checked:
 		line("check", needs+", which no locked "+m.Crate+" meets, so Cargo moves it too, unchecked")
 	case m.ClashWith != nil:
+		if m.ClashLinks != "" {
+			line("check", fmt.Sprintf("%s, but %s keeps %s %s, which links %q too, so Cargo refuses this update",
+				needs, name(*m.ClashWith), m.Crate, m.ClashReq, m.ClashLinks))
+			break
+		}
 		line("check", fmt.Sprintf("%s, but %s asks for %s, so Cargo refuses this update", needs, name(*m.ClashWith), m.ClashReq))
 	case m.MoveFirst != nil:
 		line("check", fmt.Sprintf("%s, and other crates keep %s %s locked, so move it first:", needs, m.Crate, m.MoveFirst.From))

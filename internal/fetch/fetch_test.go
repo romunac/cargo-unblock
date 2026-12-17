@@ -50,14 +50,14 @@ func TestReleases(t *testing.T) {
 			`{"name":"unrelated","req":"^3","kind":"normal","optional":true},` +
 			`{"name":"new","req":"^3","kind":"normal"},` +
 			`{"name":"defaulted","req":"^4","kind":"normal","optional":true}],` +
-			`"features":{"default":["defaulted"]},"yanked":false,"rust_version":"1.60"}` + "\n" +
+			`"features":{"default":["defaulted"]},"links":"z","yanked":false,"rust_version":"1.60"}` + "\n" +
 			`{"name":"top-crate","vers":"1.1.0","deps":[],"yanked":true,"rust_version":"not-a-version"}` + "\n")})
 	got, err := client.Releases(context.Background(), []string{"top-crate"}, []string{"low", "real"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string][]store.Release{"top-crate": {
-		{Version: "1.0.0", RustVersion: "1.60", Dependencies: []store.Requirement{
+		{Version: "1.0.0", RustVersion: "1.60", Links: "z", Dependencies: []store.Requirement{
 			{Crate: "low", Req: "^1", Key: "low"},
 			{Crate: "real", Req: "^2", Key: "renamed"},
 			{Crate: "low", Req: "^0.5", Key: "low_05", Optional: true},

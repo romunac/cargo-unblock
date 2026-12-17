@@ -80,3 +80,16 @@ func TestOnePinPerCrate(t *testing.T) {
 		t.Errorf("the pin shows %d times, want once:\n%s", got, b.String())
 	}
 }
+
+func TestALinksClashSaysWhichVersionStays(t *testing.T) {
+	by := store.Crate{Name: "tikv-jemalloc-ctl", Version: "0.8.0"}
+	allocator := store.Crate{Name: "tikv-jemallocator", Version: "0.7.0"}
+	var b strings.Builder
+	movesLines(func(label, text string) { writeLine(&b, label, text) }, []store.ForcedMove{{By: by, Crate: "tikv-jemalloc-sys",
+		Req: "^0.8.0", Checked: true, ClashWith: &allocator, ClashReq: "0.7.1", ClashLinks: "jemalloc"}}, "1.75")
+	want := "  check     tikv-jemalloc-ctl 0.8.0 needs tikv-jemalloc-sys ^0.8.0, but tikv-jemallocator 0.7.0 keeps tikv-jemalloc-sys 0.7.1, " +
+		"which links \"jemalloc\" too, so Cargo refuses this update\n"
+	if b.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
