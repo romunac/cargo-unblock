@@ -277,7 +277,7 @@ func fillCandidates(tx *sql.Tx, packageID int64, targets []AdvisoryHit, rust int
 	}
 	for _, n := range nodes {
 		args := []any{sql.Named("package", n.id), sql.Named("crate", n.crate)}
-		if _, err := tx.Exec(query("pick"), append(args, sql.Named("rust", rust))...); err != nil {
+		if _, err := tx.Exec(query("pick"), append(args, sql.Named("rust", rust), sql.Named("allow_older", allowOlder))...); err != nil {
 			return fmt.Errorf("match requirements of %s: %w", n.crate, err)
 		}
 		// A crate locked at two versions is processed twice. The later pass knows
