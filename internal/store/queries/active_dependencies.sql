@@ -1,4 +1,5 @@
--- Fill active_dependency for every locked crates.io package. An optional
+-- Fill active_dependency for every locked crates.io package, for requirements
+-- on chain crates. An optional
 -- dependency counts when the locked release declares the same one, under the
 -- same name in Cargo.toml, and the package depends on a version that it accepts.
 INSERT INTO active_dependency (package_id, release_id, crate, req)
@@ -7,6 +8,7 @@ FROM package p
 JOIN release r ON r.crate = p.name
 JOIN release_dependency d ON d.release_id = r.id
 WHERE p.from_crates_io = 1
+  AND d.crate IN (SELECT name FROM chain_crate)
   AND (
     NOT d.optional
     OR EXISTS (

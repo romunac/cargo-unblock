@@ -97,8 +97,13 @@ func (s *Store) Explain(rust string) ([]Finding, error) {
 		if err := requireReleases(tx); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM active_dependency`); err != nil {
-			return err
+		for _, table := range []string{"active_dependency", "chain_crate"} {
+			if _, err := tx.Exec("DELETE FROM " + table); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec("INSERT INTO chain_crate (name) " + query("chain_crates")); err != nil {
+			return fmt.Errorf("list the chain crates: %w", err)
 		}
 		if _, err := tx.Exec(query("active_dependencies")); err != nil {
 			return fmt.Errorf("find the dependencies in use: %w", err)
