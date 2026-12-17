@@ -153,15 +153,15 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, warnin
 			return found, err
 		}
 	}
+	if found.LockedNeedsRust, err = db.NewestLockedRust(found.Rust); err != nil {
+		return found, err
+	}
 	// The verdicts do not depend on TierWatch, so they are given without it too.
 	if builds, err := client.Builds(ctx); err != nil {
 		fmt.Fprintln(warnings, "cargo unblock: no TierWatch notes:", err)
 	} else if err := db.AddBuilds(builds); err != nil {
 		return found, err
 	}
-	if found.Findings, err = db.Explain(found.Rust); err != nil {
-		return found, err
-	}
-	found.LockedNeedsRust, err = db.NewestLockedRust(found.Rust)
+	found.Findings, err = db.Explain(found.Rust)
 	return found, err
 }
