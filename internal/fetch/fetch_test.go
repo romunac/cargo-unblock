@@ -48,7 +48,9 @@ func TestReleases(t *testing.T) {
 			`{"name":"low_05","package":"low","req":"^0.5","kind":"normal","optional":true},` +
 			`{"name":"low","req":"^9","kind":"dev"},` +
 			`{"name":"unrelated","req":"^3","kind":"normal","optional":true},` +
-			`{"name":"new","req":"^3","kind":"normal"}],"yanked":false,"rust_version":"1.60"}` + "\n" +
+			`{"name":"new","req":"^3","kind":"normal"},` +
+			`{"name":"defaulted","req":"^4","kind":"normal","optional":true}],` +
+			`"features":{"default":["defaulted"]},"yanked":false,"rust_version":"1.60"}` + "\n" +
 			`{"name":"top-crate","vers":"1.1.0","deps":[],"yanked":true,"rust_version":"not-a-version"}` + "\n")})
 	got, err := client.Releases(context.Background(), []string{"top-crate"}, []string{"low", "real"})
 	if err != nil {
@@ -60,11 +62,37 @@ func TestReleases(t *testing.T) {
 			{Crate: "real", Req: "^2", Key: "renamed"},
 			{Crate: "low", Req: "^0.5", Key: "low_05", Optional: true},
 			{Crate: "new", Req: "^3", Key: "new"}, // not kept, but a fix could add it
+			{Crate: "defaulted", Req: "^4", Key: "defaulted", Optional: true, ByDefault: true},
 		}},
 		{Version: "1.1.0", Yanked: true},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestOnByDefault(t *testing.T) {
+	// The features of faster-hex 0.10.1, with dependencies made up around them.
+	features := map[string][]string{"alloc": {"defmt?/alloc"}}
+	features2 := map[string][]string{
+		"default":  {"std", "serde", "named"},
+		"serde":    {"dep:serde", "alloc"},
+		"std":      {"alloc", "serde?/std", "strong/std"},
+		"defmt-03": {"dep:defmt"},
+		"loop":     {"loop"},
+		"off":      {"dep:off"},
+	}
+	got := onByDefault(features, features2)
+	for _, dep := range []string{"defmt", "serde", "strong", "named"} {
+		if !got[dep] {
+			t.Errorf("%s is off, want it on", dep)
+		}
+	}
+	if got["off"] {
+		t.Error("off is on, want it off")
+	}
+	if len(onByDefault(map[string][]string{"default": {"loop"}, "loop": {"default"}}, nil)) != 2 {
+		t.Error("a loop of features did not end with both turned on")
 	}
 }
 

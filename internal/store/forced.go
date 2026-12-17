@@ -106,6 +106,9 @@ func (s *Store) CheckForcedMoves(findings []Finding, rust string) error {
 			freed = nil
 		}
 		for j := range f.AlsoMoves {
+			if f.AlsoMoves[j].Checked {
+				continue // from an earlier round
+			}
 			if err := s.checkForcedMove(&f.AlsoMoves[j], moving, freed, pin); err != nil {
 				return fmt.Errorf("check what %s %s moves: %w", f.AlsoMoves[j].By.Name, f.AlsoMoves[j].By.Version, err)
 			}
@@ -229,4 +232,48 @@ func sameLine(version string, releases []forcedRelease) bool {
 		}
 	}
 	return false
+}
+
+// FollowNewCrates adds what each crate that a fix adds asks for in turn, from
+// the release Cargo ends up with, as defmt 0.3.100 asks for defmt ^1. It says
+// whether it added any, so that their releases can be loaded and checked.
+func (s *Store) FollowNewCrates(findings []Finding) (bool, error) {
+	added := false
+	for i := range findings {
+		f := &findings[i]
+		known := map[[2]string]bool{}
+		for _, c := range f.Changes {
+			known[[2]string{c.Crate, ""}] = true
+		}
+		for _, m := range f.AlsoMoves {
+			known[[2]string{m.Crate, m.Req}] = true
+		}
+		for j := 0; j < len(f.AlsoMoves); j++ {
+			m := f.AlsoMoves[j]
+			if !m.New || !m.Checked || m.ClashWith != nil || m.followed {
+				continue
+			}
+			f.AlsoMoves[j].followed = true
+			by := Crate{Name: m.Crate, Version: m.Picks}
+			if m.Fits != "" {
+				by.Version = m.Fits // the release the pin leaves
+			}
+			forced, err := collect(s.db, query("forced_moves"), func(rows *sql.Rows) (next ForcedMove, err error) {
+				next.By = by
+				return next, rows.Scan(&next.Crate, &next.Req, &next.New)
+			}, sql.Named("crate", by.Name), sql.Named("version", by.Version))
+			if err != nil {
+				return false, fmt.Errorf("find what %s %s brings: %w", by.Name, by.Version, err)
+			}
+			for _, next := range forced {
+				if known[[2]string{next.Crate, ""}] || known[[2]string{next.Crate, next.Req}] {
+					continue
+				}
+				known[[2]string{next.Crate, next.Req}] = true
+				f.AlsoMoves = append(f.AlsoMoves, next)
+				added = true
+			}
+		}
+	}
+	return added, nil
 }

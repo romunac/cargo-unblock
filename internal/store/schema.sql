@@ -55,6 +55,7 @@ CREATE TABLE release_dependency (
   crate      TEXT NOT NULL,
   req        TEXT NOT NULL,
   optional   INTEGER NOT NULL CHECK (optional IN (0, 1)),
+  by_default INTEGER NOT NULL DEFAULT 0 CHECK (by_default IN (0, 1)),  -- optional, but on by default
   PRIMARY KEY (release_id, key, crate, req, optional)
 ) STRICT, WITHOUT ROWID;
 

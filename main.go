@@ -306,21 +306,32 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, ignore
 // moves too, and of the crates that use them, then works out what Cargo picks.
 // Without them the moves stay marked as unchecked.
 func checkForcedMoves(ctx context.Context, client fetch.Client, db *store.Store, found result, keep []string, warnings io.Writer) error {
-	crates, err := db.ForcedMoveCrates(found.Findings)
-	if err != nil {
-		return err
-	}
-	if len(crates) > 0 {
-		releases, err := client.Releases(ctx, crates, keep)
+	// A crate that a fix adds can add others, a few levels deep at most in
+	// practice, so the rounds stop there.
+	const rounds = 5
+	for round := 0; round < rounds; round++ {
+		crates, err := db.ForcedMoveCrates(found.Findings)
 		if err != nil {
-			fmt.Fprintln(warnings, "cargo unblock: crates that a fix moves too are not checked:", err)
-			return nil
+			return err
 		}
-		for _, crate := range crates {
-			if err := db.AddReleases(crate, releases[crate]); err != nil {
-				return err
+		if len(crates) > 0 {
+			releases, err := client.Releases(ctx, crates, keep)
+			if err != nil {
+				fmt.Fprintln(warnings, "cargo unblock: crates that a fix moves too are not checked:", err)
+				return nil
+			}
+			for _, crate := range crates {
+				if err := db.AddReleases(crate, releases[crate]); err != nil {
+					return err
+				}
 			}
 		}
+		if err := db.CheckForcedMoves(found.Findings, found.Rust); err != nil {
+			return err
+		}
+		if more, err := db.FollowNewCrates(found.Findings); err != nil || !more {
+			return err
+		}
 	}
-	return db.CheckForcedMoves(found.Findings, found.Rust)
+	return nil
 }
