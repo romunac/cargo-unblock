@@ -480,3 +480,31 @@ func TestAnOptionalDependencyThatIsOnIsRequired(t *testing.T) {
 	check(t, "verdict", f.Verdict, Update)
 	check(t, "changes", f.Changes, []Change{{"top", "1.0.0", "1.1.0"}, {"mid", "1.0.0", "2.0.0"}})
 }
+
+// As in meilisearch: rand 0.10.2 leads to the vulnerable crate, but the rand
+// ^0.9 that top asks for is met by rand 0.9.4, which does not, so rand has no
+// reason to move for top.
+func TestARequirementMetOffTheChainStays(t *testing.T) {
+	findings := world{
+		lock: []string{
+			"local app 0.1.0: top other", "top 1.0.0: rand@0.9.4 mid", "mid 1.0.0: pool", "other 1.0.0: rand@0.10.2",
+			"rand 0.9.4", "rand 0.10.2: pool", "pool 1.0.0: low", "low 1.0.0",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
+		releases: []string{
+			// top is further from low than rand 0.10.2, so rand is processed first.
+			"top 1.0.0 1.60: rand=^0.9 mid=^1", "mid 1.0.0 1.60: pool=^1", "other 1.0.0 1.60: rand=^0.10",
+			"rand 0.9.4 1.60", "rand 0.9.5 1.60", "rand 0.10.2 1.60: pool=^1",
+			"pool 1.0.0 1.60: low=^1", "low 1.0.0 1.60", "low 1.0.1 1.60",
+		},
+	}.explain(t, "1.80")
+	for _, f := range findings {
+		if f.Vulnerable.Name != "low" || f.Chain[0].Name != "top" {
+			continue
+		}
+		check(t, "verdict", f.Verdict, Update)
+		check(t, "changes", f.Changes, []Change{{"low", "1.0.0", "1.0.1"}})
+		return
+	}
+	t.Fatalf("no finding for low through top in %+v", findings)
+}

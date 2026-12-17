@@ -38,6 +38,20 @@ SELECT :package, u.id, u.crate, u.version, u.sort_key,
        MAX(u.rust_number IS NULL AND NOT u.locked, COALESCE(MAX(c.undeclared), 0))
 FROM usable u
 LEFT JOIN active_dependency d ON d.package_id = :package AND d.release_id = u.id AND d.crate IN (SELECT name FROM done_crate)
+  -- A requirement that a locked version off the chain already meets, and no
+  -- version on it does, stays where it is: rand ^0.9 keeps rand 0.9.4 even
+  -- when rand 0.10.2 leads to the vulnerable crate.
+  AND NOT (
+    EXISTS (
+      SELECT 1 FROM package p
+      WHERE p.name = d.crate AND p.from_crates_io = 1 AND req_matches(d.req, p.version)
+        AND p.id NOT IN (SELECT package_id FROM chain)
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM chain c JOIN package p ON p.id = c.package_id
+      WHERE p.name = d.crate AND req_matches(d.req, p.version)
+    )
+  )
 LEFT JOIN pick ON pick.package_id = :package AND pick.crate = d.crate AND pick.req = d.req
 LEFT JOIN candidate c ON c.id = pick.candidate_id
 WHERE u.locked OR (u.yanked = 0 AND u.prerelease = 0)
