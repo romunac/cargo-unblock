@@ -78,7 +78,12 @@ func writeReport(out io.Writer, r result) error {
 		b.WriteString(key.head)
 		for i, text := range chains[key] {
 			if i == shownChains {
-				writeLine(&b, "", fmt.Sprintf("and through %d more direct dependencies", len(chains[key])-shownChains))
+				more := len(chains[key]) - shownChains
+				noun := "dependencies"
+				if more == 1 {
+					noun = "dependency"
+				}
+				writeLine(&b, "", fmt.Sprintf("and through %d more direct %s", more, noun))
 				break
 			}
 			writeLine(&b, "chain", text)
