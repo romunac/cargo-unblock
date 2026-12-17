@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type version struct {
@@ -47,7 +48,12 @@ func validPre(pre string) bool {
 // so SQL can compare and sort versions with ordinary operators and indexes.
 func (v version) key() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%020d.%020d.%020d", v.major, v.minor, v.patch)
+	b.Grow(64)
+	writePadded(&b, v.major)
+	b.WriteByte('.')
+	writePadded(&b, v.minor)
+	b.WriteByte('.')
+	writePadded(&b, v.patch)
 	if v.pre == "" {
 		return b.String() + "~" // sorts after "-", so a release follows its pre-releases
 	}
@@ -57,12 +63,23 @@ func (v version) key() string {
 			b.WriteByte('!') // sorts before every character an identifier may hold
 		}
 		if n, err := strconv.ParseUint(id, 10, 64); err == nil {
-			fmt.Fprintf(&b, "0%020d", n) // numeric identifiers come before others
+			b.WriteByte('0') // numeric identifiers come before others
+			writePadded(&b, n)
 		} else {
 			b.WriteString("1" + id)
 		}
 	}
 	return b.String()
+}
+
+// writePadded writes n with leading zeros to 20 digits, the most a uint64 has.
+func writePadded(b *strings.Builder, n uint64) {
+	var digits [20]byte
+	text := strconv.AppendUint(digits[:0], n, 10)
+	for range 20 - len(text) {
+		b.WriteByte('0')
+	}
+	b.Write(text)
 }
 
 // SortKey returns text whose byte order is the semver precedence of v. Build
@@ -88,19 +105,48 @@ func Matches(req, v string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	comparators, err := parseRequirement(req)
+	if err != nil {
+		return false, err
+	}
 	key := parsed.key()
 	inRange, preAllowed := true, parsed.pre == ""
-	for _, text := range strings.Split(req, ",") {
-		c, err := parseComparator(strings.TrimSpace(text))
-		if err != nil {
-			return false, fmt.Errorf("requirement %q: %w", req, err)
-		}
+	for _, c := range comparators {
 		inRange = inRange && c.accepts(key)
 		if c.base.pre != "" && c.base.major == parsed.major && c.base.minor == parsed.minor && c.base.patch == parsed.patch {
 			preAllowed = true
 		}
 	}
 	return inRange && preAllowed, nil
+}
+
+// parsedRequirement is a requirement read once, or why it could not be read.
+type parsedRequirement struct {
+	comparators []comparator
+	err         error
+}
+
+// requirements holds every requirement read so far. A run matches the same few
+// thousand requirements against many versions, and reading them took about a
+// third of the time on a large lockfile.
+var requirements sync.Map // string -> parsedRequirement
+
+func parseRequirement(req string) ([]comparator, error) {
+	if cached, ok := requirements.Load(req); ok {
+		r := cached.(parsedRequirement)
+		return r.comparators, r.err
+	}
+	var r parsedRequirement
+	for _, text := range strings.Split(req, ",") {
+		c, err := parseComparator(strings.TrimSpace(text))
+		if err != nil {
+			r = parsedRequirement{err: fmt.Errorf("requirement %q: %w", req, err)}
+			break
+		}
+		r.comparators = append(r.comparators, c)
+	}
+	requirements.Store(req, r)
+	return r.comparators, r.err
 }
 
 // comparator is one part of a requirement as a half-open range of sort keys.
