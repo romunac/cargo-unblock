@@ -63,6 +63,21 @@ func TestAVersionTheUpdateDoesNotFreeMovesFirst(t *testing.T) {
 	check(t, "move first", m.MoveFirst, &Change{"mio", "1.0.0", "1.2.0"})
 }
 
+// As with pkg-config in lapce: after zstd 0.11 -> 0.13 in Cargo.toml, cargo
+// update --workspace moves pkg-config 0.3.25 by itself, so a command to move it
+// first would name a version that is gone.
+func TestNothingMovesFirstAfterAnEdit(t *testing.T) {
+	w, extra := forcedWorld("^1")
+	w.lock = []string{"local app 0.1.0: top helper", "top 1.0.0: low", "low 1.0.0", "mio 1.0.0", "helper 1.0.0: mio"}
+	w.releases = []string{"top 1.0.0 1.60: low==1.0.0", "top 2.0.0 1.60: low=^1.0.1", "low 1.0.0 1.60", "low 1.0.1 1.60: mio=^1.2"}
+	f := checkForced(t, w, extra, "1.80")
+	check(t, "verdict", f.Verdict, Edit)
+	m := f.AlsoMoves[0]
+	check(t, "move first", m.MoveFirst, (*Change)(nil))
+	check(t, "picks", m.Picks, "1.3.0")
+	check(t, "fits", m.Fits, "1.2.0")
+}
+
 // As with percent-encoding in lapce: form_urlencoded used it before, so
 // updating it frees the version, and Cargo moves it as long as every crate
 // that uses it accepts the new one.
