@@ -43,8 +43,26 @@ func TestUpdateCommandsPinEveryRelease(t *testing.T) {
 			[]string{"cargo update a@2.0.0 --precise 2.1.0", "cargo update b@1.0.0-rc.1 --precise 1.0.0-rc.2"},
 		},
 	} {
-		if got := updateCommands(test.changes); !slices.Equal(got, test.want) {
+		if got := updateCommands(test.changes, false); !slices.Equal(got, test.want) {
 			t.Errorf("%s:\n got %q\nwant %q", name, got, test.want)
 		}
+	}
+}
+
+// As with clap in tikv: after the edit to "4.1.12", an old Cargo picks clap
+// 4.6.10, which needs Rust 1.85, so the release that was checked is pinned.
+func TestAnEditPinsEveryReleaseItMoves(t *testing.T) {
+	got := updateCommands([]store.Change{
+		{Crate: "clap", From: "3.2.25", To: "4.1.12"},
+		{Crate: "clap_derive", From: "3.2.25", To: "4.1.12"},
+		{Crate: "pre", From: "1.0.0", To: "2.0.0-rc.1"},
+	}, true)
+	want := []string{
+		"cargo update clap@4 --precise 4.1.12",
+		"cargo update clap_derive@4 --precise 4.1.12",
+		"cargo update pre --precise 2.0.0-rc.1",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
 	}
 }

@@ -118,7 +118,7 @@ func answer(f store.Finding, rust string) string {
 	}
 	switch f.Verdict {
 	case store.Update:
-		for i, command := range updateCommands(f.Changes) {
+		for i, command := range updateCommands(f.Changes, false) {
 			if i == 0 {
 				line(string(f.Verdict), command)
 			} else {
@@ -127,6 +127,13 @@ func answer(f store.Finding, rust string) string {
 		}
 	case store.Edit:
 		line(string(f.Verdict), edit)
+		for i, command := range updateCommands(f.Changes, true) {
+			if i == 0 {
+				line("then", command)
+			} else {
+				line("", command)
+			}
+		}
 	case store.Blocked:
 		line(string(f.Verdict), fmt.Sprintf("%s declares Rust %s", name(*f.BlockedBy), f.NeedsRust))
 		smallest := fmt.Sprintf("Rust %s -> at least %s", rust, f.NeedsRust)
@@ -166,12 +173,18 @@ func answer(f store.Finding, rust string) string {
 // touched: Cargo had to find a version for the new requirement, by keeping the
 // locked one, moving it, or adding the new line next to the old one. So the crate
 // is named by the compatible line it moves to, which matches it in every case.
-func updateCommands(changes []store.Change) []string {
+//
+// After an edit to Cargo.toml, Cargo picks the newest release the new
+// requirement allows, which can need a newer compiler than the one checked. So
+// every release that moves is pinned, and named by its line from the start.
+func updateCommands(changes []store.Change, edited bool) []string {
 	commands := make([]string, len(changes))
 	for i, c := range changes {
 		spec := c.Crate + "@" + c.From
-		if line := compatibleLine(c.To); i > 0 && line != "" {
+		if line := compatibleLine(c.To); (i > 0 || edited) && line != "" {
 			spec = c.Crate + "@" + line
+		} else if edited {
+			spec = c.Crate // a pre-release has no line, and the edit has moved it from c.From
 		}
 		commands[i] = fmt.Sprintf("cargo update %s --precise %s", spec, c.To)
 	}
