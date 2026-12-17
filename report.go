@@ -20,12 +20,15 @@ const shownChains = 3
 // result is what one run found. jsonFormat changes when a field is renamed,
 // removed or gets another meaning.
 type result struct {
-	Format               int             `json:"format"`
-	Rust                 string          `json:"rust"`
-	RustFrom             string          `json:"rust_from"` // "--rust" or the file it was read from
-	AdvisoriesDownloaded time.Time       `json:"advisories_downloaded"`
-	Ignored              []string        `json:"ignored,omitempty"` // advisory IDs left out with --ignore
-	Findings             []store.Finding `json:"findings"`
+	Format               int       `json:"format"`
+	Rust                 string    `json:"rust"`
+	RustFrom             string    `json:"rust_from"` // "--rust" or the file it was read from
+	AdvisoriesDownloaded time.Time `json:"advisories_downloaded"`
+	Ignored              []string  `json:"ignored,omitempty"` // advisory IDs left out with --ignore
+	// Advisory IDs left out because .cargo/audit.toml ignores them, and not
+	// already in Ignored.
+	IgnoredByAuditToml []string        `json:"ignored_by_audit_toml,omitempty"`
+	Findings           []store.Finding `json:"findings"`
 }
 
 const jsonFormat = 1
@@ -47,6 +50,9 @@ func writeReport(out io.Writer, r result) error {
 		r.Rust, r.RustFrom, r.AdvisoriesDownloaded.Format("2006-01-02 15:04 UTC"))
 	if len(r.Ignored) > 0 {
 		source += "Left out as asked: " + strings.Join(r.Ignored, ", ") + ".\n"
+	}
+	if len(r.IgnoredByAuditToml) > 0 {
+		source += "Left out as .cargo/audit.toml asks: " + strings.Join(r.IgnoredByAuditToml, ", ") + ".\n"
 	}
 	if len(r.Findings) == 0 {
 		_, err := io.WriteString(out, "No RustSec advisory affects the crates.io packages in this lockfile.\n"+source)

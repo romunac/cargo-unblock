@@ -8,12 +8,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"slices"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/romunac/cargo-unblock/internal/cargover"
 	"github.com/romunac/cargo-unblock/internal/fetch"
@@ -108,6 +111,37 @@ func pinnedRust(flagValue, lockfilePath string) (rust, from string, err error) {
 // advisoryID is the form of the IDs that --ignore accepts.
 var advisoryID = regexp.MustCompile(`^RUSTSEC-[0-9]{4}-[0-9]{4,}$`)
 
+// auditToml is where cargo audit keeps a project's settings, next to Cargo.lock.
+var auditToml = filepath.Join(".cargo", "audit.toml")
+
+// auditIgnores reads the advisories that the project's cargo audit settings
+// ignore, sorted, so that both tools report the same set. A missing file ignores
+// nothing. Entries that are not RustSec IDs, such as GHSA aliases, are skipped
+// with a warning, because the advisories here are matched by RustSec ID only.
+func auditIgnores(dir string, warnings io.Writer) ([]string, error) {
+	path := filepath.Join(dir, auditToml)
+	var config struct {
+		Advisories struct {
+			Ignore []string `toml:"ignore"`
+		} `toml:"advisories"`
+	}
+	if _, err := toml.DecodeFile(path, &config); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	var ids []string
+	for _, id := range config.Advisories.Ignore {
+		if !advisoryID.MatchString(id) {
+			fmt.Fprintf(warnings, "cargo unblock: %s ignores %q, which is not a RustSec advisory ID, so it is not used\n", path, id)
+			continue
+		}
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
+}
+
 // ignoreFlag adds --ignore to flags and returns the IDs it collects.
 func ignoreFlag(flags *flag.FlagSet) map[string]bool {
 	ignored := map[string]bool{}
@@ -137,6 +171,10 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, ignore
 	if found.Rust, found.RustFrom, err = pinnedRust(rust, path); err != nil {
 		return found, err
 	}
+	fromFile, err := auditIgnores(filepath.Dir(path), warnings)
+	if err != nil {
+		return found, err
+	}
 
 	db, err := store.Open(":memory:")
 	if err != nil {
@@ -161,7 +199,14 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, ignore
 		found.Ignored = append(found.Ignored, id)
 	}
 	slices.Sort(found.Ignored)
-	advisories = slices.DeleteFunc(advisories, func(a store.Advisory) bool { return ignore[a.ID] })
+	for _, id := range fromFile {
+		if !ignore[id] {
+			found.IgnoredByAuditToml = append(found.IgnoredByAuditToml, id)
+		}
+	}
+	advisories = slices.DeleteFunc(advisories, func(a store.Advisory) bool {
+		return ignore[a.ID] || slices.Contains(fromFile, a.ID)
+	})
 	if err := db.AddAdvisories(advisories); err != nil {
 		return found, err
 	}
