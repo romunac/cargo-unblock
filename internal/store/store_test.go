@@ -357,6 +357,31 @@ func TestNoDowngradeWithinALockedLine(t *testing.T) {
 	check(t, "older", f.Older, []Change{{"time", "0.3.36", "0.3.5"}})
 }
 
+// As smoldot in polkadot-sdk: locked at 0.18 and 2.2, and the older option moves
+// 2.2.0 back to 2.1.1. The move starts from the locked version of its own line.
+func TestAnOlderMoveStartsFromItsOwnLine(t *testing.T) {
+	findings := world{
+		lock: []string{
+			"local app 0.1.0: a b", "a 1.0.0: mid@2.2.0", "b 1.0.0: mid@0.18.0",
+			"mid 0.18.0: low", "mid 2.2.0: low", "low 1.0.0",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "")},
+		releases: []string{
+			"a 1.0.0 1.60: mid=^2", "b 1.0.0 1.60: mid=^0.18",
+			"mid 0.18.0 1.60: low=^1", "mid 2.1.1 1.60", "mid 2.2.0 1.60: low=^1", "mid 2.3.0 1.90",
+			"low 1.0.0 1.60",
+		},
+	}.explain(t, "1.80")
+	for _, f := range findings {
+		if f.Chain[0].Name == "a" {
+			check(t, "verdict", f.Verdict, Blocked)
+			check(t, "older", f.Older, []Change{{"mid", "2.2.0", "2.1.1"}})
+			return
+		}
+	}
+	t.Fatalf("no finding for a: %+v", findings)
+}
+
 func TestOlderReleaseIsASeparateOption(t *testing.T) {
 	// mid 1.0.0 predates the dependency on low and top still accepts it, but
 	// losing a crate's own fixes is not an answer to give without saying so.

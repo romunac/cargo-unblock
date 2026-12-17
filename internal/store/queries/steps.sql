@@ -17,7 +17,8 @@ SELECT r.crate, r.version, COALESCE(r.rust_version, ''), COALESCE(r.rust_number,
               SELECT p.version
               FROM chain JOIN package p ON p.id = chain.package_id
               WHERE p.name = r.crate
-              ORDER BY p.sort_key <= r.sort_key DESC, p.sort_key DESC
+              ORDER BY req_matches('^' || p.version, r.version) OR req_matches('^' || r.version, p.version) DESC,
+                       p.sort_key <= r.sort_key DESC, p.sort_key DESC
               LIMIT 1
             ), '') END
 FROM (
