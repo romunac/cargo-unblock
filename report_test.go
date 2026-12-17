@@ -35,7 +35,7 @@ func TestAnswerLines(t *testing.T) {
 			f.Verdict = store.Edit
 			f.NeedsEdit = true
 			f.Changes = []store.Change{{Crate: "top", From: "1.0.0", To: "2.0.1"}, {Crate: "low", From: "1.0.0", To: "1.0.2"}}
-		}), "  EDIT      top 1.0.0 -> 2.0.1 in Cargo.toml\n  then      cargo update top@2 --precise 2.0.1\n            cargo update low@1 --precise 1.0.2\n"},
+		}), "  EDIT      top 1.0.0 -> 2.0.1 in Cargo.toml\n  then      cargo update --workspace\n            cargo update top@2 --precise 2.0.1\n            cargo update low@1 --precise 1.0.2\n"},
 		"no fixed release": {with(func(f *store.Finding) {
 			f.Verdict = store.NoFix
 			f.StuckAt = &low

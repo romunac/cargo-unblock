@@ -127,12 +127,11 @@ func answer(f store.Finding, rust string) string {
 		}
 	case store.Edit:
 		line(string(f.Verdict), edit)
-		for i, command := range updateCommands(f.Changes, true) {
-			if i == 0 {
-				line("then", command)
-			} else {
-				line("", command)
-			}
+		// Cargo.lock only takes in the edit when Cargo resolves again. Updating
+		// the workspace members does that and leaves other locked crates alone.
+		line("then", "cargo update --workspace")
+		for _, command := range updateCommands(f.Changes, true) {
+			line("", command)
 		}
 	case store.Blocked:
 		line(string(f.Verdict), fmt.Sprintf("%s declares Rust %s", name(*f.BlockedBy), f.NeedsRust))
@@ -176,7 +175,7 @@ func answer(f store.Finding, rust string) string {
 //
 // After an edit to Cargo.toml, Cargo picks the newest release the new
 // requirement allows, which can need a newer compiler than the one checked. So
-// every release that moves is pinned, and named by its line from the start.
+// every release that moves is pinned, and named by the line it is in by then.
 func updateCommands(changes []store.Change, edited bool) []string {
 	commands := make([]string, len(changes))
 	for i, c := range changes {
