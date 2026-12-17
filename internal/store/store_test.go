@@ -586,5 +586,8 @@ func TestCratesOffTheChainThatMoveTooAreListed(t *testing.T) {
 		},
 	}.explainOne(t, "1.80")
 	check(t, "verdict", f.Verdict, Update)
-	check(t, "also moves", f.AlsoMoves, []ForcedMove{{By: Crate{"low", "1.0.1"}, Crate: "mio", Req: "^1.2"}})
+	check(t, "also moves", f.AlsoMoves, []ForcedMove{
+		{By: Crate{"low", "1.0.1"}, Crate: "brand-new", Req: "^1", New: true},
+		{By: Crate{"low", "1.0.1"}, Crate: "mio", Req: "^1.2"},
+	})
 }
