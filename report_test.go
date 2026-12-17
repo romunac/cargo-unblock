@@ -27,10 +27,10 @@ func TestAnswerLines(t *testing.T) {
 			f.Verdict = store.Update
 			f.Changes = []store.Change{{Crate: "low", From: "1.0.0", To: "1.0.2"}}
 		}), "  UPDATE    cargo update low@1.0.0 --precise 1.0.2\n"},
-		"several updates leave the versions to Cargo": {with(func(f *store.Finding) {
+		"several updates pin every release": {with(func(f *store.Finding) {
 			f.Verdict = store.Update
-			f.Changes = []store.Change{{Crate: "top", From: "1.0.0", To: "1.1.0"}, {Crate: "low", From: "1.0.0", To: "2.0.0"}}
-		}), "  UPDATE    cargo update top@1.0.0 low@1.0.0\n"},
+			f.Changes = []store.Change{{Crate: "top", From: "1.0.0", To: "1.1.0"}, {Crate: "low", From: "1.0.0", To: "1.2.0"}}
+		}), "  UPDATE    cargo update top@1.0.0 --precise 1.1.0\n            cargo update low@1 --precise 1.2.0\n"},
 		"no fixed release": {with(func(f *store.Finding) {
 			f.Verdict = store.NoFix
 			f.StuckAt = &low
