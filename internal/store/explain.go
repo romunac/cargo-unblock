@@ -260,7 +260,7 @@ func explainHit(tx *sql.Tx, h hit, targets []AdvisoryHit, rust int) ([]Finding, 
 // fillCandidates works up the chain from the vulnerable package, so that when a
 // package is processed, everything below it already has its candidates.
 func fillCandidates(tx *sql.Tx, packageID int64, targets []AdvisoryHit, rust int, allowOlder bool) error {
-	for _, table := range []string{"pick", "candidate", "chain", "target"} {
+	for _, table := range []string{"pick", "candidate", "chain", "unsafe", "target"} {
 		if _, err := tx.Exec("DELETE FROM " + table); err != nil {
 			return err
 		}
@@ -272,6 +272,9 @@ func fillCandidates(tx *sql.Tx, packageID int64, targets []AdvisoryHit, rust int
 	}
 	if _, err := tx.Exec(query("fill_chain"), sql.Named("package", packageID)); err != nil {
 		return fmt.Errorf("fill the chain: %w", err)
+	}
+	if _, err := tx.Exec(query("fill_unsafe")); err != nil {
+		return fmt.Errorf("find what leads to the advisories: %w", err)
 	}
 	type node struct {
 		id    int64

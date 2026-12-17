@@ -11,6 +11,21 @@ WITH wanted AS (
   FROM active_dependency d
   WHERE d.package_id = :package
     AND d.crate IN (SELECT p.name FROM chain c JOIN package p ON p.id = c.package_id WHERE c.done = 1)
+    -- A requirement that a safe locked version already meets, and no version on
+    -- the chain does, stays where it is: rand ^0.9 keeps rand 0.9.4 even when
+    -- rand 0.10.2 leads to the vulnerable crate. Safe means that neither the
+    -- version nor anything below it has a target advisory.
+    AND NOT (
+      EXISTS (
+        SELECT 1 FROM package p
+        WHERE p.name = d.crate AND p.from_crates_io = 1 AND req_matches(d.req, p.version)
+          AND p.id NOT IN (SELECT package_id FROM unsafe)
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM chain c JOIN package p ON p.id = c.package_id
+        WHERE p.name = d.crate AND req_matches(d.req, p.version)
+      )
+    )
 ),
 ranked AS (
   SELECT w.crate, w.req, c.id,
