@@ -51,15 +51,18 @@ func writeReport(out io.Writer, r result) error {
 	type block struct{ head, answer string }
 	var order []block
 	chains := map[block][]string{}
+	verdicts := map[block]store.Verdict{}
+	packages := map[store.Crate]bool{}
 	for _, f := range r.Findings {
 		key := block{head: head(f), answer: answer(f, r.Rust)}
 		if _, seen := chains[key]; !seen {
 			order = append(order, key)
 		}
 		chains[key] = append(chains[key], chain(f))
+		verdicts[key], packages[f.Vulnerable] = f.Verdict, true
 	}
 	var b strings.Builder
-	for _, key := range order {
+	for n, key := range order {
 		b.WriteString(key.head)
 		for i, text := range chains[key] {
 			if i == shownChains {
@@ -69,10 +72,47 @@ func writeReport(out io.Writer, r result) error {
 			writeLine(&b, "chain", text)
 		}
 		b.WriteString(key.answer + "\n")
+		if n == len(order)-1 && len(order) > 1 {
+			counted := make([]store.Verdict, len(order))
+			for i, key := range order {
+				counted[i] = verdicts[key]
+			}
+			b.WriteString(summary(counted, len(packages)))
+		}
 	}
 	b.WriteString(source + caution)
 	_, err := io.WriteString(out, b.String())
 	return err
+}
+
+// summary counts the answers above by verdict. A terminal shows the end of a
+// long report first, so this tells at a glance how much is installable.
+func summary(verdicts []store.Verdict, packages int) string {
+	var parts []string
+	for _, verdict := range []store.Verdict{store.Update, store.Edit, store.Blocked, store.NoFix} {
+		if n := countOf(verdicts, verdict); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, verdict))
+		}
+	}
+	return fmt.Sprintf("In all: %d %s, %d answers: %s.\n",
+		packages, plural(packages, "vulnerable package", "vulnerable packages"), len(verdicts), strings.Join(parts, ", "))
+}
+
+func countOf(verdicts []store.Verdict, verdict store.Verdict) int {
+	n := 0
+	for _, v := range verdicts {
+		if v == verdict {
+			n++
+		}
+	}
+	return n
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 func name(c store.Crate) string { return c.Name + " " + c.Version }
