@@ -50,7 +50,7 @@ crates.io index. It never changes your project, and it does not need Rust itself
 | Option | Meaning |
 | --- | --- |
 | `--rust 1.85` | The compiler you are pinned to. Without it, the version comes from `rust-toolchain.toml`, or from `rust-version` in `Cargo.toml` if that names none or a moving channel such as `stable` |
-| `--lockfile PATH` | The `Cargo.lock` to read. The files above are looked for next to it |
+| `--lockfile PATH` | The `Cargo.lock` to read. The files above are looked for next to it. Without it, the nearest `Cargo.lock` in this folder or a folder above it is read, so it works from inside a workspace member |
 | `--offline` | Use only saved downloads, whatever their age |
 | `--json` | Print JSON for other programs. `format` is 1 and changes if a field's meaning does |
 | `--version` | Print the version of this tool |

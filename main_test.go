@@ -24,7 +24,10 @@ const savedBuilds = `{"format":1,"results":[
 // savedClient serves the index files and the advisory saved in testdata/<project>.
 func savedClient(t *testing.T, project, advisoryID string) fetch.Client {
 	t.Helper()
-	dir := "testdata/" + project
+	dir, err := filepath.Abs("testdata/" + project) // still right if a test changes folder
+	if err != nil {
+		t.Fatal(err)
+	}
 	advisory, err := os.ReadFile(dir + "/" + advisoryID + ".json")
 	if err != nil {
 		t.Fatal(err)
@@ -145,6 +148,35 @@ func TestRustVersionIsReadFromTheProject(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s%s", want, out.String(), errs.String())
 		}
+	}
+}
+
+func TestLockfileIsFoundAboveAWorkspaceMember(t *testing.T) {
+	path := project(t, "testdata/robigus/Cargo.lock", map[string]string{"rust-toolchain.toml": "[toolchain]\nchannel = \"1.93.1\"\n"})
+	member := filepath.Join(filepath.Dir(path), "crates", "member")
+	if err := os.MkdirAll(member, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	client := robigusClient(t)
+	t.Chdir(member)
+	var out, errs bytes.Buffer
+	code := run(nil, client, &out, &errs)
+	if code != exitFindings || !strings.Contains(out.String(), "BLOCKED   gix 0.91.0") {
+		t.Errorf("exit code %d, output:\n%s%s", code, out.String(), errs.String())
+	}
+	if want := filepath.Join("..", "..", "Cargo.lock"); !strings.Contains(errs.String(), "reading "+want) {
+		t.Errorf("stderr does not say it reads %s: %s", want, errs.String())
+	}
+}
+
+func TestNoLockfileAnywhere(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if _, err := os.Stat(filepath.Join(os.TempDir(), "Cargo.lock")); err == nil {
+		t.Skip("a Cargo.lock above the temporary folder would be found")
+	}
+	var out, errs bytes.Buffer
+	if code := run([]string{"--rust", "1.93"}, fetch.Client{}, &out, &errs); code != exitError || !strings.Contains(errs.String(), "--lockfile PATH") {
+		t.Errorf("exit code %d, stderr: %s", code, errs.String())
 	}
 }
 

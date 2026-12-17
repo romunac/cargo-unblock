@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -55,7 +56,7 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	flags := flag.NewFlagSet("cargo unblock", flag.ContinueOnError)
 	flags.SetOutput(errs)
 	rust := flags.String("rust", "", "the Rust version you are pinned to, such as 1.93.1 (default: read from rust-toolchain.toml or Cargo.toml)")
-	path := flags.String("lockfile", "Cargo.lock", "the Cargo.lock to read")
+	path := flags.String("lockfile", "", "the Cargo.lock to read (default: the one in this folder or the nearest folder above it)")
 	asJSON := flags.Bool("json", false, "print JSON instead of text")
 	flags.BoolVar(&client.Offline, "offline", false, "use only saved downloads, whatever their age")
 	showVersion := flags.Bool("version", false, "print the version of this tool")
@@ -80,6 +81,17 @@ func run(args []string, client fetch.Client, out, errs io.Writer) int {
 	if *showVersion {
 		fmt.Fprintln(out, "cargo-unblock", version())
 		return exitClean
+	}
+
+	if *path == "" {
+		found, err := findLockfile(".")
+		if err != nil {
+			return fail(err)
+		}
+		if found != "Cargo.lock" {
+			fmt.Fprintln(errs, "cargo unblock: reading", found)
+		}
+		*path = found
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -107,6 +119,28 @@ func version() string {
 		return info.Main.Version
 	}
 	return "unknown"
+}
+
+// findLockfile looks for Cargo.lock in dir and then in each folder above it,
+// so that the tool works from inside a workspace member as Cargo does.
+func findLockfile(dir string) (string, error) {
+	path := "Cargo.lock"
+	for {
+		candidate := filepath.Join(dir, path)
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate, nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		absolute, err := filepath.Abs(candidate)
+		if err != nil {
+			return "", err
+		}
+		if parent := filepath.Dir(filepath.Dir(absolute)); parent == filepath.Dir(absolute) {
+			return "", errors.New("no Cargo.lock in this folder or any folder above it: run cargo generate-lockfile, or give --lockfile PATH")
+		}
+		path = filepath.Join("..", path)
+	}
 }
 
 // pinnedRust returns the Rust version to check for and where it came from.
