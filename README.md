@@ -52,6 +52,7 @@ crates.io index. It never changes your project, and it does not need Rust itself
 | `--rust 1.85` | The compiler you are pinned to. Without it, the version comes from `rust-toolchain.toml`, or from `rust-version` in `Cargo.toml` if that names none or a moving channel such as `stable` |
 | `--lockfile PATH` | The `Cargo.lock` to read. The files above are looked for next to it |
 | `--offline` | Use only saved downloads, whatever their age |
+| `--ignore ID` | Leave out one advisory, such as `RUSTSEC-2024-0436`. Repeat it for more. The report lists what it left out |
 | `--json` | Print JSON for other programs. `format` is 1 and changes if a field's meaning does |
 | `--version` | Print the version of this tool |
 

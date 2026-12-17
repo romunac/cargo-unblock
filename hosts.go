@@ -153,7 +153,7 @@ func explainHosts(ctx context.Context, client fetch.Client, path string, warning
 		found, done := explained[key]
 		if !done {
 			// The only warning is about TierWatch notes, which are not shown here.
-			if found, err = explain(ctx, client, e.Lockfile, e.Rust, io.Discard); err != nil {
+			if found, err = explain(ctx, client, e.Lockfile, e.Rust, nil, io.Discard); err != nil {
 				return nil, fmt.Errorf("%s: %w", e.Lockfile, err)
 			}
 			explained[key] = found

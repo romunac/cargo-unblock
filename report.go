@@ -24,6 +24,7 @@ type result struct {
 	Rust                 string          `json:"rust"`
 	RustFrom             string          `json:"rust_from"` // "--rust" or the file it was read from
 	AdvisoriesDownloaded time.Time       `json:"advisories_downloaded"`
+	Ignored              []string        `json:"ignored,omitempty"` // advisory IDs left out with --ignore
 	Findings             []store.Finding `json:"findings"`
 }
 
@@ -44,6 +45,9 @@ func writeJSON(out io.Writer, r result) error {
 func writeReport(out io.Writer, r result) error {
 	source := fmt.Sprintf("Checked for Rust %s (from %s) with advisories downloaded %s.\n",
 		r.Rust, r.RustFrom, r.AdvisoriesDownloaded.Format("2006-01-02 15:04 UTC"))
+	if len(r.Ignored) > 0 {
+		source += "Left out as asked: " + strings.Join(r.Ignored, ", ") + ".\n"
+	}
 	if len(r.Findings) == 0 {
 		_, err := io.WriteString(out, "No RustSec advisory affects the crates.io packages in this lockfile.\n"+source)
 		return err
