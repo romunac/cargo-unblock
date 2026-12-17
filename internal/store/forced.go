@@ -50,7 +50,6 @@ func (s *Store) ForcedMoveCrates(findings []Finding) ([]string, error) {
 
 type forcedRelease struct {
 	version    string
-	sortKey    string
 	rust       string
 	rustNumber int // 0 when undeclared
 }
@@ -112,11 +111,11 @@ func (s *Store) CheckForcedMoves(findings []Finding, rust string) error {
 
 func (s *Store) checkForcedMove(m *ForcedMove, moving, freed map[string]bool, pin int) error {
 	releases, err := collect(s.db, `
-		SELECT version, sort_key, COALESCE(rust_version, ''), COALESCE(rust_number, 0)
+		SELECT version, COALESCE(rust_version, ''), COALESCE(rust_number, 0)
 		FROM release
 		WHERE crate = ? AND yanked = 0 AND prerelease = 0
 		ORDER BY sort_key DESC`, func(rows *sql.Rows) (r forcedRelease, err error) {
-		return r, rows.Scan(&r.version, &r.sortKey, &r.rust, &r.rustNumber)
+		return r, rows.Scan(&r.version, &r.rust, &r.rustNumber)
 	}, m.Crate)
 	if err != nil || len(releases) == 0 {
 		return err
