@@ -25,6 +25,9 @@ type result struct {
 	RustFrom             string          `json:"rust_from"` // "--rust" or the file it was read from
 	AdvisoriesDownloaded time.Time       `json:"advisories_downloaded"`
 	Findings             []store.Finding `json:"findings"`
+	// A release already in the lockfile that declares a newer Rust than the pinned
+	// one, so the pin may be too old. Only crates on a vulnerable chain are checked.
+	LockedNeedsRust *store.LockedRust `json:"locked_needs_rust,omitempty"`
 }
 
 const jsonFormat = 1
@@ -70,7 +73,13 @@ func writeReport(out io.Writer, r result) error {
 		}
 		b.WriteString(key.answer + "\n")
 	}
-	b.WriteString(source + caution)
+	b.WriteString(source)
+	if l := r.LockedNeedsRust; l != nil {
+		fmt.Fprintf(&b, "Note: %s in this lockfile already declares Rust %s, newer than %s.\n"+
+			"If the project builds, give your real compiler with --rust: the answers above may ask for more than needed.\n",
+			name(l.Crate), l.Rust, r.Rust)
+	}
+	b.WriteString(caution)
 	_, err := io.WriteString(out, b.String())
 	return err
 }

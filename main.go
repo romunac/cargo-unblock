@@ -159,6 +159,9 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, warnin
 	} else if err := db.AddBuilds(builds); err != nil {
 		return found, err
 	}
-	found.Findings, err = db.Explain(found.Rust)
+	if found.Findings, err = db.Explain(found.Rust); err != nil {
+		return found, err
+	}
+	found.LockedNeedsRust, err = db.NewestLockedRust(found.Rust)
 	return found, err
 }
