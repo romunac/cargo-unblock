@@ -100,6 +100,11 @@ func (s *Store) CheckForcedMoves(findings []Finding, rust string) error {
 		for _, key := range below {
 			freed[key] = true
 		}
+		if f.Verdict == Edit {
+			// After an edit to Cargo.toml, locked versions only guide Cargo,
+			// which moves any of them that it has to.
+			freed = nil
+		}
 		for j := range f.AlsoMoves {
 			if f.AlsoMoves[j].Checked {
 				continue // from an earlier round
@@ -152,7 +157,7 @@ func (s *Store) checkForcedMove(m *ForcedMove, moving, freed map[string]bool, pi
 		if moving[user.Name] || !sameLine(uses, allowed) {
 			continue
 		}
-		if !freed[m.Crate+" "+uses] {
+		if freed != nil && !freed[m.Crate+" "+uses] { // nil: everything is free
 			held = uses
 		}
 		reqs, err := collect(s.db, `
