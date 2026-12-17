@@ -127,3 +127,15 @@ func TestRustNumber(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkMatches(b *testing.B) {
+	reqs := []string{"^1.2", ">=0.8, <0.10", "~1.2.3", "=2.0.0-rc.1", "0.4"}
+	versions := []string{"1.2.9", "0.9.4", "1.2.7", "2.0.0-rc.1", "0.4.20"}
+	for b.Loop() {
+		for i := range reqs {
+			if _, err := Matches(reqs[i], versions[i]); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+}
