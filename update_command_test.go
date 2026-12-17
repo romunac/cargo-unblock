@@ -24,11 +24,19 @@ func TestUpdateCommandsPinEveryRelease(t *testing.T) {
 		},
 		"zero major versions": {
 			[]store.Change{{Crate: "a", From: "0.3.1", To: "0.3.4"}, {Crate: "b", From: "0.2.9", To: "0.2.10"}, {Crate: "c", From: "0.0.3", To: "0.0.4"}},
-			[]string{"cargo update a@0.3.1 --precise 0.3.4", "cargo update b@0.2 --precise 0.2.10", "cargo update c@0.0.3 --precise 0.0.4"},
+			[]string{"cargo update a@0.3.1 --precise 0.3.4", "cargo update b@0.2 --precise 0.2.10", "cargo update c@0.0.4 --precise 0.0.4"},
 		},
-		"a move to another line keeps the exact version": {
-			[]store.Change{{Crate: "a", From: "2.0.0", To: "2.1.0"}, {Crate: "getrandom", From: "0.3.4", To: "0.4.1"}},
-			[]string{"cargo update a@2.0.0 --precise 2.1.0", "cargo update getrandom@0.3.4 --precise 0.4.1"},
+		// As in lapce: png 0.17.14 needs miniz_oxide 0.8, which Cargo adds next to
+		// the 0.7.1 that backtrace still uses, so the new line is the one to pin.
+		"a move to another line names the new line": {
+			[]store.Change{{Crate: "png", From: "0.17.10", To: "0.17.14"}, {Crate: "miniz_oxide", From: "0.7.1", To: "0.8.0"}},
+			[]string{"cargo update png@0.17.10 --precise 0.17.14", "cargo update miniz_oxide@0.8 --precise 0.8.0"},
+		},
+		// As in qdrant: the spec with the old build metadata no longer matches once
+		// zstd has moved zstd-sys.
+		"build metadata": {
+			[]store.Change{{Crate: "zstd-safe", From: "7.2.4", To: "7.4.2"}, {Crate: "zstd-sys", From: "2.1.3+zstd.1.5.7", To: "2.2.0+zstd.1.6.0"}},
+			[]string{"cargo update zstd-safe@7.2.4 --precise 7.4.2", "cargo update zstd-sys@2 --precise 2.2.0+zstd.1.6.0"},
 		},
 		"a pre-release keeps the exact version": {
 			[]store.Change{{Crate: "a", From: "2.0.0", To: "2.1.0"}, {Crate: "b", From: "1.0.0-rc.1", To: "1.0.0-rc.2"}},

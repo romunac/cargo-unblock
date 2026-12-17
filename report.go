@@ -160,14 +160,17 @@ func answer(f store.Finding, rust string) string {
 // updateCommands pins every release that moves, top first, so that the result
 // is what was checked. Cargo before 1.84 ignores rust-version when it picks
 // versions, so a plain "cargo update a b" could choose releases that need a
-// newer compiler. Moving a crate can move the ones below it as well, so after the
-// first command each crate is named by its compatible line, which matches it
-// both before and after it has moved.
+// newer compiler.
+//
+// Each command after the first moves a crate that an earlier one has already
+// touched: Cargo had to find a version for the new requirement, by keeping the
+// locked one, moving it, or adding the new line next to the old one. So the crate
+// is named by the compatible line it moves to, which matches it in every case.
 func updateCommands(changes []store.Change) []string {
 	commands := make([]string, len(changes))
 	for i, c := range changes {
 		spec := c.Crate + "@" + c.From
-		if line := compatibleLine(c.From); i > 0 && line != "" && sameLine(line, c.To) {
+		if line := compatibleLine(c.To); i > 0 && line != "" {
 			spec = c.Crate + "@" + line
 		}
 		commands[i] = fmt.Sprintf("cargo update %s --precise %s", spec, c.To)
@@ -176,14 +179,12 @@ func updateCommands(changes []store.Change) []string {
 }
 
 // compatibleLine is the part of a version that Cargo keeps in a caret
-// requirement: "1" for 1.4.2, "0.3" for 0.3.7, "0.0.5" for 0.0.5. It is empty
-// for pre-releases and versions with build metadata.
+// requirement: "1" for 1.4.2, "0.3" for 0.3.7, "0.0.5" for 0.0.5. Build metadata
+// is left out. It is empty for pre-releases, which have no line.
 func compatibleLine(version string) string {
-	if strings.ContainsAny(version, "-+") {
-		return ""
-	}
+	version, _, _ = strings.Cut(version, "+")
 	parts := strings.Split(version, ".")
-	if len(parts) != 3 {
+	if strings.Contains(version, "-") || len(parts) != 3 {
 		return ""
 	}
 	switch {
@@ -195,5 +196,3 @@ func compatibleLine(version string) string {
 		return version
 	}
 }
-
-func sameLine(line, version string) bool { return compatibleLine(version) == line }
