@@ -96,6 +96,12 @@ CREATE TABLE chain (
   done       INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
 ) STRICT;
 
+-- Every locked package that is affected by a target advisory or leads to one.
+-- The chain is the part of it that leads to the vulnerable package.
+CREATE TABLE unsafe (
+  package_id INTEGER PRIMARY KEY REFERENCES package (id)
+) STRICT;
+
 -- Releases that avoid the vulnerability, all the way down the chain.
 CREATE TABLE candidate (
   id          INTEGER PRIMARY KEY,

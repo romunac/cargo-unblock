@@ -531,3 +531,32 @@ func TestAnAffectedVersionOffTheChainIsNoFix(t *testing.T) {
 	}
 	t.Fatalf("no finding for low 1.0.0 in %+v", findings)
 }
+
+// As with h2 in polkadot-sdk: hyper 1 is not affected itself, but it leads to
+// h2 0.4.5, which is, so a move that ends on hyper 1 still has to move h2.
+func TestAVersionOffTheChainThatLeadsToTheAdvisoryIsNotSafe(t *testing.T) {
+	findings := world{
+		lock: []string{
+			"local app 0.1.0: top other", "top 1.0.0: mid@1.0.0", "other 1.0.0: mid@2.0.0",
+			"mid 1.0.0: low@1.0.0", "mid 2.0.0: low@2.0.0", "low 1.0.0", "low 2.0.0",
+		},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1", "2.0.0", "2.0.1")},
+		releases: []string{
+			"top 1.0.0 1.60: mid=^1", "top 1.1.0 1.60: mid=^2", "other 1.0.0 1.60: mid=^2",
+			"mid 1.0.0 1.60: low=^1", "mid 2.0.0 1.60: low=^2",
+			"low 1.0.0 1.60", "low 1.0.1 1.90", "low 2.0.0 1.60", "low 2.0.1 1.60",
+		},
+	}.explain(t, "1.80")
+	for _, f := range findings {
+		if f.Vulnerable.Version == "1.0.0" {
+			check(t, "verdict", f.Verdict, Update)
+			moves := map[string]string{}
+			for _, c := range f.Changes {
+				moves[c.Crate] = c.To
+			}
+			check(t, "moves", moves, map[string]string{"top": "1.1.0", "low": "2.0.1"})
+			return
+		}
+	}
+	t.Fatalf("no finding for low 1.0.0 in %+v", findings)
+}
