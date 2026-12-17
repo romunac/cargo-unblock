@@ -36,7 +36,7 @@ func TestCheckedMovesSayWhatCargoDoes(t *testing.T) {
 				"            cargo update mio@1.0.2 --precise 1.2.0\n"},
 		"pin an older one": {store.ForcedMove{By: by, Crate: "mio", Req: "^1.2.0", Checked: true, Picks: "1.3.0", NeedsRust: "1.90", Fits: "1.2.0"},
 			"  check     tokio 1.51.6 needs mio ^1.2.0: Cargo picks 1.3.0, which declares Rust 1.90, so pin an older one:\n" +
-				"            cargo update mio@1.3.0 --precise 1.2.0\n"},
+				"            cargo update mio@1 --precise 1.2.0\n"},
 		"nothing fits": {store.ForcedMove{By: by, Crate: "mio", Req: "^1.2.0", Checked: true, Picks: "1.2.0", NeedsRust: "1.90"},
 			"  check     tokio 1.51.6 needs mio ^1.2.0, and every such release needs a newer Rust than 1.80: mio 1.2.0 declares 1.90\n"},
 		"nothing to say":                   {store.ForcedMove{By: by, Crate: "mio", Req: "^1.2.0", Checked: true, Picks: "1.2.0"}, ""},
