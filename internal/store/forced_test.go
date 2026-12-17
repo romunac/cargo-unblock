@@ -199,3 +199,54 @@ func TestTwoLinesThatLinkTheSameLibraryClash(t *testing.T) {
 		})
 	}
 }
+
+// As in lapce: reqwest asks tower-http for "follow-redirect", which turns on
+// its optional tower, a crate the lockfile does not have yet.
+func TestAFeatureADependentAsksForBringsItsOptionalCrate(t *testing.T) {
+	w := world{
+		lock:       []string{"local app 0.1.0: top", "top 1.0.0: low", "low 1.0.0"},
+		advisories: []Advisory{vulnerable("low", "0.0.0-0", "1.0.1")},
+		releases:   []string{"top 1.0.0 1.60: low=^1", "low 1.0.0 1.60", "low 1.0.1 1.60: adapter=^1[redirect]"},
+	}
+	extra := world{releases: []string{
+		"adapter 1.0.0 1.60: ?tower=^1 ?unasked=^1 !redirect=tower",
+		"tower 1.0.0 1.60", "tower 1.1.0 1.90", "unasked 1.0.0 1.90",
+	}}.releasesByCrate(t)
+	s := w.load(t)
+	findings, err := s.Explain("1.80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := map[string]bool{}
+	for round := 0; round < 3; round++ {
+		missing, err := s.ForcedMoveCrates(findings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, crate := range missing {
+			if !loaded[crate] {
+				loaded[crate] = true
+				if err := s.AddReleases(crate, extra[crate]); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := s.CheckForcedMoves(findings, "1.80"); err != nil {
+			t.Fatal(err)
+		}
+		if more, err := s.FollowMoves(findings); err != nil {
+			t.Fatal(err)
+		} else if !more {
+			break
+		}
+	}
+	moves := findings[0].AlsoMoves
+	check(t, "also moves", len(moves), 2)
+	check(t, "first", moves[0].Crate, "adapter")
+	m := moves[1]
+	check(t, "crate", m.Crate, "tower")
+	check(t, "by", m.By.Name, "adapter")
+	check(t, "new", m.New, true)
+	check(t, "needs rust", m.NeedsRust, "1.90")
+	check(t, "fits", m.Fits, "1.0.0")
+}

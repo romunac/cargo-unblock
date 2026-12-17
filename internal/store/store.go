@@ -95,6 +95,9 @@ type Release struct {
 	Yanked       bool
 	Links        string // the native library it links, if any
 	Dependencies []Requirement
+	// Turns maps a feature to the optional dependencies, by their name in
+	// Cargo.toml, that turning it on turns on.
+	Turns map[string][]string
 }
 
 // Requirement is a release's dependency on another crate.
@@ -105,6 +108,7 @@ type Requirement struct {
 	Optional bool   // used only when a feature turns it on
 	// ByDefault marks an optional requirement that the default features turn on.
 	ByDefault bool
+	Features  []string // the features of Crate it asks for
 }
 
 // inTransaction runs work and keeps its changes only if it succeeds.
@@ -211,6 +215,20 @@ func (s *Store) AddReleases(crate string, releases []Release) error {
 				if _, err := tx.Exec(`INSERT OR IGNORE INTO release_dependency (release_id, key, crate, req, optional, by_default) VALUES (?, ?, ?, ?, ?, ?)`,
 					id, key, d.Crate, d.Req, d.Optional, d.ByDefault); err != nil {
 					return fmt.Errorf("store dependencies of %s %s: %w", crate, r.Version, err)
+				}
+				for _, feature := range d.Features {
+					if _, err := tx.Exec(`INSERT OR IGNORE INTO requirement_feature (release_id, crate, req, feature) VALUES (?, ?, ?, ?)`,
+						id, d.Crate, d.Req, feature); err != nil {
+						return fmt.Errorf("store features %s %s asks of %s: %w", crate, r.Version, d.Crate, err)
+					}
+				}
+			}
+			for feature, keys := range r.Turns {
+				for _, key := range keys {
+					if _, err := tx.Exec(`INSERT OR IGNORE INTO release_feature (release_id, feature, key) VALUES (?, ?, ?)`,
+						id, feature, key); err != nil {
+						return fmt.Errorf("store features of %s %s: %w", crate, r.Version, err)
+					}
 				}
 			}
 		}

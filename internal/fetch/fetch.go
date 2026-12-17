@@ -291,7 +291,7 @@ func printable(s string) string {
 }
 
 // Releases downloads every release of the given crates, keeping only their
-// requirements on the crates in keep.
+// requirements on the crates in keep, and those that a fix could add.
 func (c Client) Releases(ctx context.Context, crates, keep []string) (map[string][]store.Release, error) {
 	kept := map[string]bool{}
 	for _, crate := range keep {
@@ -343,11 +343,12 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 			RustVersion  string `json:"rust_version"`
 			Links        string `json:"links"`
 			Dependencies []struct {
-				Name     string `json:"name"`
-				Package  string `json:"package"` // the real name of a renamed dependency
-				Req      string `json:"req"`
-				Kind     string `json:"kind"`
-				Optional bool   `json:"optional"`
+				Name     string   `json:"name"`
+				Package  string   `json:"package"` // the real name of a renamed dependency
+				Req      string   `json:"req"`
+				Kind     string   `json:"kind"`
+				Optional bool     `json:"optional"`
+				Features []string `json:"features"`
 			} `json:"deps"`
 			Features  map[string][]string `json:"features"`
 			Features2 map[string][]string `json:"features2"`
@@ -362,18 +363,33 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 			release.RustVersion = entry.RustVersion // anything unreadable counts as undeclared
 		}
 		byDefault := onByDefault(entry.Features, entry.Features2)
+		var optional []string
+		for _, d := range entry.Dependencies {
+			if d.Optional && d.Kind != "dev" {
+				optional = append(optional, d.Name)
+			}
+		}
+		release.Turns = featureTurns(entry.Features, entry.Features2, optional)
+		turnable := map[string]bool{}
+		for _, keys := range release.Turns {
+			for _, key := range keys {
+				turnable[key] = true
+			}
+		}
 		for _, d := range entry.Dependencies {
 			name := d.Name
 			if d.Package != "" {
 				name = d.Package
 			}
 			// A requirement on a crate that is not locked is kept when it is not
-			// optional, or the default features turn it on: a fix that brings it
-			// adds it to the lockfile.
+			// optional, or some feature turns it on: a fix that brings it adds it
+			// to the lockfile when the default features, or the features a
+			// dependent asks for, turn it on.
 			onByDefault := d.Optional && byDefault[d.Name]
-			if d.Kind != "dev" && (keep[name] || !d.Optional || onByDefault) {
+			if d.Kind != "dev" && (keep[name] || !d.Optional || turnable[d.Name]) {
 				release.Dependencies = append(release.Dependencies, store.Requirement{
 					Crate: name, Req: d.Req, Key: d.Name, Optional: d.Optional, ByDefault: onByDefault,
+					Features: askedFeatures(d.Features),
 				})
 			}
 		}
@@ -386,6 +402,12 @@ func readReleases(body []byte, keep map[string]bool) ([]store.Release, error) {
 // dependency in Cargo.lock even though it builds without it, as faster-hex
 // 0.10.1 brings defmt through "alloc" (rust-lang/cargo#10801).
 func onByDefault(features, features2 map[string][]string) map[string]bool {
+	return turnedOn(features, features2, "default")
+}
+
+// turnedOn lists the features and dependencies, by their name in Cargo.toml,
+// that turning on start turns on in turn.
+func turnedOn(features, features2 map[string][]string, start string) map[string]bool {
 	on, seen := map[string]bool{}, map[string]bool{}
 	var visit func(feature string)
 	visit = func(feature string) {
@@ -410,8 +432,67 @@ func onByDefault(features, features2 map[string][]string) map[string]bool {
 			}
 		}
 	}
-	visit("default")
+	on[start] = true // a feature named after an optional dependency turns it on
+	visit(start)
 	return on
+}
+
+// featureTurns maps each feature, and each optional dependency taken as a
+// feature, to the optional dependencies it turns on, so that what a dependent
+// asks for can be followed, as reqwest's "stream" turns on tokio-util in
+// tower-http. Features that turn on none are left out.
+func featureTurns(features, features2 map[string][]string, optional []string) map[string][]string {
+	names := map[string]bool{}
+	for _, m := range []map[string][]string{features, features2} {
+		for name := range m {
+			names[name] = true
+		}
+	}
+	hidden := map[string]bool{} // "dep:key" leaves no feature named key
+	for _, m := range []map[string][]string{features, features2} {
+		for _, values := range m {
+			for _, value := range values {
+				if key, ok := strings.CutPrefix(value, "dep:"); ok {
+					hidden[key] = true
+				}
+			}
+		}
+	}
+	for _, key := range optional {
+		if !hidden[key] {
+			names[key] = true
+		}
+	}
+	var turns map[string][]string
+	for name := range names {
+		on := turnedOn(features, features2, name)
+		for _, key := range optional {
+			if on[key] {
+				if turns == nil {
+					turns = map[string][]string{}
+				}
+				turns[name] = append(turns[name], key)
+			}
+		}
+	}
+	return turns
+}
+
+// askedFeatures names the features of a dependency that a requirement asks
+// for. "dep/feature" and "dep?/feature" name a feature of one of its own
+// dependencies, which turns that dependency on.
+func askedFeatures(values []string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, value := range values {
+		name, _, _ := strings.Cut(value, "/")
+		name = strings.TrimSuffix(name, "?")
+		if name != "" && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // Builds downloads TierWatch's results: which crate versions really built on

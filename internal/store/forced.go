@@ -327,7 +327,8 @@ func (s *Store) followMoves(changes []Change, moves *[]ForcedMove) (bool, error)
 		forced, err := collect(s.db, query("forced_moves"), func(rows *sql.Rows) (next ForcedMove, err error) {
 			next.By = by
 			return next, rows.Scan(&next.Crate, &next.Req, &next.New)
-		}, sql.Named("crate", by.Name), sql.Named("version", by.Version))
+		}, sql.Named("crate", by.Name), sql.Named("version", by.Version),
+			sql.Named("asker", m.By.Name), sql.Named("asker_version", m.By.Version), sql.Named("asker_req", m.Req))
 		if err != nil {
 			return false, fmt.Errorf("find what %s %s brings: %w", by.Name, by.Version, err)
 		}

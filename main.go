@@ -306,9 +306,10 @@ func explain(ctx context.Context, client fetch.Client, path, rust string, ignore
 // moves too, and of the crates that use them, then works out what Cargo picks.
 // Without them the moves stay marked as unchecked.
 func checkForcedMoves(ctx context.Context, client fetch.Client, db *store.Store, found result, keep []string, warnings io.Writer) error {
-	// A release that a fix moves to or adds can ask for more, a few levels deep
-	// at most in practice, so the rounds stop there.
-	const rounds = 5
+	// A release that a fix moves to or adds can ask for more in turn. Following
+	// the features that dependents ask for, rustdesk takes more than nine rounds,
+	// so the limit only guards against a loop.
+	const rounds = 20
 	for round := 0; round < rounds; round++ {
 		crates, err := db.ForcedMoveCrates(found.Findings)
 		if err != nil {
